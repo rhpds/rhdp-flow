@@ -1,0 +1,120 @@
+# Hourly Flow Postgres dump → s3://labagator-backups/flow-prod/
+# Apply on the PRIMARY cluster (ocpv-infra01) in namespace rhdp-flow.
+# Requires Secret rhdp-flow-s3-backup with aws-access-key-id / aws-secret-access-key.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rhdp-flow-s3-backup
+  namespace: rhdp-flow
+  labels:
+    app.kubernetes.io/name: rhdp-flow
+    app.kubernetes.io/component: s3-backup
+spec:
+  schedule: "5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      template:
+        spec:
+          initContainers:
+          - name: dump
+            image: docker.io/library/postgres:16-alpine
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "Dumping Flow database..."
+              pg_dump -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE" | gzip > /backup/dump.sql.gz
+              ls -la /backup/dump.sql.gz
+            env:
+            - name: PGHOST
+              value: rhdp-flow-postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: RHDP_DB_PASSWORD
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: POSTGRES_DB
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+          containers:
+          - name: upload
+            image: quay.io/agnosticd/ee-multicloud:latest
+            command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+              BUCKET="${S3_BUCKET:-labagator-backups}"
+              PREFIX="${S3_PREFIX:-flow-prod/}"
+              TIMESTAMP=$(date -u +%Y%m%d-%H%M%S)
+              S3_KEY="${PREFIX}rhdp-flow-${TIMESTAMP}.sql.gz"
+              LOCAL_MD5=$(gunzip -c /backup/dump.sql.gz | md5sum | awk '{print $1}')
+              echo "Local MD5: ${LOCAL_MD5}"
+              LATEST=$(aws s3 ls "s3://${BUCKET}/${PREFIX}" 2>/dev/null | awk '{print $4}' | grep '\.sql\.gz$' | sort | tail -1 || true)
+              if [ -n "$LATEST" ]; then
+                REMOTE_MD5=$(aws s3api head-object --bucket "$BUCKET" --key "${PREFIX}${LATEST}" --query 'Metadata.md5' --output text 2>/dev/null || echo none)
+                if [ "$LOCAL_MD5" = "$REMOTE_MD5" ]; then
+                  echo "Unchanged; refreshing lifecycle clock on ${LATEST}"
+                  aws s3 cp "s3://${BUCKET}/${PREFIX}${LATEST}" "s3://${BUCKET}/${PREFIX}${LATEST}" \
+                    --metadata "md5=${LOCAL_MD5}" --metadata-directive REPLACE --quiet
+                  exit 0
+                fi
+              fi
+              echo "Uploading s3://${BUCKET}/${S3_KEY}"
+              aws s3 cp /backup/dump.sql.gz "s3://${BUCKET}/${S3_KEY}" --metadata "md5=${LOCAL_MD5}" --quiet
+              echo "Backup uploaded."
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-s3-backup
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-s3-backup
+                  key: aws-secret-access-key
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            - name: S3_BUCKET
+              value: labagator-backups
+            - name: S3_PREFIX
+              value: flow-prod/
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+          volumes:
+          - name: backup
+            emptyDir: {}
+          restartPolicy: OnFailure

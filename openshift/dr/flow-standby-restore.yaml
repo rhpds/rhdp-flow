@@ -1,0 +1,114 @@
+# Restore latest Flow dump from s3://labagator-backups/flow-prod/ into local Postgres.
+# Included by overlays/infra02-dr. Requires Secret rhdp-flow-standby-restore.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rhdp-flow-standby-restore
+  namespace: rhdp-flow
+  labels:
+    app.kubernetes.io/name: rhdp-flow
+    app.kubernetes.io/component: standby-restore
+spec:
+  schedule: "20 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 600
+      template:
+        spec:
+          initContainers:
+          - name: download
+            image: quay.io/agnosticd/ee-multicloud:latest
+            command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-us-east-1}"
+              BUCKET="${S3_BUCKET:-labagator-backups}"
+              PREFIX="${S3_PREFIX:-flow-prod/}"
+              LATEST=$(aws s3 ls "s3://${BUCKET}/${PREFIX}" | awk '{print $4}' | grep '\.sql\.gz$' | sort | tail -1)
+              if [ -z "$LATEST" ]; then
+                echo "No Flow backups under s3://${BUCKET}/${PREFIX}"
+                exit 1
+              fi
+              aws s3 cp "s3://${BUCKET}/${PREFIX}${LATEST}" /backup/restore.sql.gz
+              echo "${LATEST}" > /backup/source.txt
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-standby-restore
+                  key: aws-access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-standby-restore
+                  key: aws-secret-access-key
+            - name: AWS_DEFAULT_REGION
+              value: us-east-1
+            - name: S3_BUCKET
+              value: labagator-backups
+            - name: S3_PREFIX
+              value: flow-prod/
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+            resources:
+              requests:
+                cpu: 50m
+                memory: 128Mi
+              limits:
+                cpu: 200m
+                memory: 256Mi
+          containers:
+          - name: restore
+            image: docker.io/library/postgres:16-alpine
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -euo pipefail
+              SOURCE=$(cat /backup/source.txt)
+              echo "Restoring ${SOURCE}..."
+              export PGPASSWORD
+              psql -h "$PGHOST" -U "$PGUSER" -d postgres -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='${PGDATABASE}' AND pid<>pg_backend_pid();" || true
+              psql -h "$PGHOST" -U "$PGUSER" -d postgres -c "DROP DATABASE IF EXISTS \"${PGDATABASE}\";"
+              psql -h "$PGHOST" -U "$PGUSER" -d postgres -c "CREATE DATABASE \"${PGDATABASE}\" OWNER \"${PGUSER}\";"
+              gunzip -c /backup/restore.sql.gz | psql -h "$PGHOST" -U "$PGUSER" -d "$PGDATABASE"
+              echo "Flow standby restore complete from ${SOURCE}"
+            env:
+            - name: PGHOST
+              value: rhdp-flow-postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: POSTGRES_USER
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: RHDP_DB_PASSWORD
+            - name: PGDATABASE
+              valueFrom:
+                secretKeyRef:
+                  name: rhdp-flow-db
+                  key: POSTGRES_DB
+            volumeMounts:
+            - name: backup
+              mountPath: /backup
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: 500m
+                memory: 512Mi
+          volumes:
+          - name: backup
+            emptyDir: {}
+          restartPolicy: OnFailure
