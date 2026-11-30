@@ -1,0 +1,70 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: rhdp-flow
+
+resources:
+  - ../../base
+  - namespace.yaml
+  - webhook-rolebinding.yaml
+  - oauth-proxy.yaml
+  - flow-standby-restore.yaml
+
+configMapGenerator:
+  - name: rhdp-scheduler-config
+    behavior: merge
+    literals:
+      - CLUSTER_DOMAIN=ocpv-infra02.wdc07.infra.demo.redhat.com
+      - ENVIRONMENT=dr
+      # Frame ancestors for DR Labagator UI only (infra02). Do not include
+      # production Labagator hosts — avoids accidental dual-control UX.
+      - RHDP_FRAME_ANCESTORS=https://labagator.apps.ocpv-infra02.wdc07.infra.demo.redhat.com
+
+commonLabels:
+  environment: dr
+
+patches:
+  - path: patch-oauth-sa.yaml
+  - path: patch-oauth-service.yaml
+  - path: patch-oauth-route.yaml
+  - path: patch-oauth-networkpolicy.yaml
+  - path: patch-oauth-deployment.yaml
+
+  - target:
+      kind: Route
+      name: rhdp-scheduler
+    patch: |-
+      - op: replace
+        path: /spec/host
+        value: rhdp-flow.apps.ocpv-infra02.wdc07.infra.demo.redhat.com
+
+  - target:
+      kind: Secret
+      name: rhdp-flow-api
+    patch: |-
+      - op: add
+        path: /stringData/OPENSHIFT_SERVER
+        value: "https://api.ocpv-infra02.wdc07.infra.demo.redhat.com:6443"
+      # LABAGATOR_BASE_URL / LABAGATOR_INTERNAL_API_KEY intentionally omitted
+      # until cutover — set in-cluster when promoting the standby.
+
+  # Dormant standby: scheduler replicas 0; Postgres stays up for restore.
+  - target:
+      kind: Deployment
+      name: rhdp-scheduler
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 0
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/memory
+        value: 512Mi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/requests/cpu
+        value: 200m
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/memory
+        value: 2Gi
+      - op: replace
+        path: /spec/template/spec/containers/0/resources/limits/cpu
+        value: "1"
