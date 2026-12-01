@@ -3951,12 +3951,19 @@ def create_multi_workshop_from_group(
         session_date=getattr(first, "session_date", "") or "",
         session_start=getattr(first, "session_start", "") or "",
         event_id=getattr(first, "event_id", "") or "",
+        event_name=getattr(first, "event_name", "") or "",
+        lab_code=getattr(first, "lab_code", "") or "",
         is_multi_asset=True,
         asset_cis=asset_cis,
         multi_workshop_name=first.multi_workshop_name,
         instances=first.instances,
         concurrency=first.concurrency,
         salesforce_ids=first.salesforce_ids,
+        salesforce_type=first.salesforce_type,
+        redirect=first.redirect,
+        # catalog_namespace is deliberately NOT copied: create_workshop_with_ui
+        # applies it to every asset Workshop, and each asset CI may live in a
+        # different catalog. Leaving it blank keeps per-asset suffix detection.
     )
 
     return create_multi_workshop(
