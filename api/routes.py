@@ -2366,6 +2366,26 @@ async def _run_deploy_over(
     )
     return results
 
+def _merge_schedules_for_deploy(existing, incoming):
+    """Union schedules instead of replacing them.
+
+    A deploy of one day/session-block must not wipe the other days' schedules
+    (that removed LB2062/LB2047 from Flow's QA scope after a later partial send).
+    Keyed by (ci, namespace, session_date, session_start); incoming wins.
+    """
+    def key(s):
+        return (
+            str(getattr(s, "ci", "") or ""),
+            str(getattr(s, "namespace", "") or ""),
+            str(getattr(s, "session_date", "") or ""),
+            str(getattr(s, "session_start", "") or ""),
+        )
+    merged = {key(s): s for s in (existing or [])}
+    for s in incoming or []:
+        merged[key(s)] = s
+    return list(merged.values())
+
+
 
 @router.post("/deploy", response_model=JobResponse)
 @_rate_limit("10/minute")
@@ -2622,9 +2642,10 @@ async def deploy_session(
         raise HTTPException(400, "No schedules parsed from CSV")
 
     # Mirror parsed schedules into Flow's global state for dashboard visibility
-    # (Upload tab). Display-only: the deploy below uses the LOCAL `schedules`.
+    # (Upload tab). MERGE, don't replace: deploying one day/session-block must not
+    # wipe other days' schedules (that removed LB2062/LB2047 from QA scope).
     with _state_lock:
-        ws.schedules = schedules
+        ws.schedules = _merge_schedules_for_deploy(ws.schedules, schedules)
         _save_schedules()
 
     try:
