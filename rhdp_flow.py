@@ -4933,6 +4933,29 @@ def _get_workshop_for_ci(
     return None
 
 
+def _schedule_not_started(schedule) -> int | None:
+    """Minutes until the scheduled start, or None when it already started.
+
+    QA2 validates *setup* (workshop exists with the right dates/seats). A
+    workshop whose start is in the future is legitimately at 0/N active and must
+    not be reported as a provisioning failure.
+    """
+    raw = getattr(schedule, "provisioning_date", "") or ""
+    if not str(raw).strip():
+        return None
+    try:
+        start = parse_date_time(str(raw))
+    except Exception:
+        return None
+    if start is None:
+        return None
+    now = datetime.now(UTC)
+    if start.tzinfo is None:
+        start = start.replace(tzinfo=UTC)
+    delta_min = int((start - now).total_seconds() // 60)
+    return delta_min if delta_min > 0 else None
+
+
 def _schedule_namespace(schedule, fallback: str) -> str:
     """Per-row Namespace column, else the run-wide namespace.
 
@@ -5172,11 +5195,17 @@ def qa2_verify_setup(
                         )
                         ready = bool(readiness["ready"])
                         healthy = bool(readiness["healthy"])
-                        readiness_status = (
-                            "✅ MULTI-WORKSHOP READY" if ready
-                            else "⚠️ MULTI-WORKSHOP PROVISIONING" if healthy
-                            else "❌ MULTI-WORKSHOP FAILED"
-                        )
+                        not_started_min = _schedule_not_started(schedule)
+                        if not_started_min is not None:
+                            ready = True
+                            healthy = True
+                            readiness_status = f"⏳ MULTI-WORKSHOP SCHEDULED (starts in {not_started_min} min)"
+                        else:
+                            readiness_status = (
+                                "✅ MULTI-WORKSHOP READY" if ready
+                                else "⚠️ MULTI-WORKSHOP PROVISIONING" if healthy
+                                else "❌ MULTI-WORKSHOP FAILED"
+                            )
 
                         result = {
                             "ci_name": schedule.ci_name,
@@ -5186,7 +5215,11 @@ def qa2_verify_setup(
                             "deployed": "Yes",
                             "status": readiness_status,
                             "matches_schedule": "Yes" if matches_schedule else "No",
-                            "issues": "; ".join([*issues, str(readiness["reason"])]) if not ready else "; ".join(issues),
+                            "issues": (
+                                "; ".join([*issues, str(readiness["reason"])])
+                                if (not ready and not_started_min is None)
+                                else "; ".join(issues)
+                            ),
                             "expected_users": expected_total if expected_total is not None else expected_users,
                             "actual_count": number_seats,
                             "workshop_users_assigned": workshop_users_assigned,
@@ -5264,11 +5297,18 @@ def qa2_verify_setup(
                         )
                         ready = bool(readiness["ready"])
                         healthy = bool(readiness["healthy"])
-                        readiness_status = (
-                            "✅ WORKSHOP READY" if ready
-                            else "⚠️ WORKSHOP PROVISIONING" if healthy
-                            else "❌ WORKSHOP FAILED"
-                        )
+                        not_started_min = _schedule_not_started(schedule)
+                        if not_started_min is not None:
+                            # Scheduled for later: 0 active is expected.
+                            ready = True
+                            healthy = True
+                            readiness_status = f"⏳ SCHEDULED (starts in {not_started_min} min)"
+                        else:
+                            readiness_status = (
+                                "✅ WORKSHOP READY" if ready
+                                else "⚠️ WORKSHOP PROVISIONING" if healthy
+                                else "❌ WORKSHOP FAILED"
+                            )
 
                         matches_schedule = True
                         issues: list[str] = []
@@ -5287,7 +5327,11 @@ def qa2_verify_setup(
                             "deployed": "Yes",
                             "status": readiness_status,
                             "matches_schedule": "Yes" if matches_schedule else "No",
-                            "issues": "; ".join([*issues, str(readiness["reason"])]) if not ready else "; ".join(issues),
+                            "issues": (
+                                "; ".join([*issues, str(readiness["reason"])])
+                                if (not ready and not_started_min is None)
+                                else "; ".join(issues)
+                            ),
                             "expected_users": _effective_users(schedule) if _effective_users(schedule) is not None else "",
                             "actual_count": user_count,
                             "provisioning_date": schedule.provisioning_date,
