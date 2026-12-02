@@ -1447,6 +1447,30 @@ def read_csv_input(filepath: str) -> list[WorkshopSchedule]:
         if not schedules:
             raise ValueError("No valid schedules found in CSV file")
 
+        # Grouped multi-asset (Approach 2): rows that share a Multi_Workshop_Name and
+        # carry no Multi_Asset flag are one MultiWorkshop. Promote the group here so
+        # every downstream consumer (deploy grouping, dry-run, validation) sees it as
+        # multi-asset — deploy keys off is_multi_asset and would otherwise create one
+        # standalone Workshop per row and never build a MultiWorkshop. The asset list
+        # is rebuilt from the rows by create_multi_workshop_from_group().
+        grouped: dict[str, list[WorkshopSchedule]] = {}
+        for schedule in schedules:
+            if schedule.multi_workshop_name and not schedule.is_multi_asset:
+                grouped.setdefault(schedule.multi_workshop_name, []).append(schedule)
+        for group in grouped.values():
+            if len(group) < 2:
+                continue
+            group_cis = ",".join(s.ci for s in group)
+            for schedule in group:
+                schedule.is_multi_asset = True
+                schedule.asset_cis = schedule.asset_cis or group_cis
+            logger.info(
+                "Grouped multi-asset '%s': %d rows → MultiWorkshop assets %s",
+                group[0].multi_workshop_name,
+                len(group),
+                group_cis,
+            )
+
         # Analyze cluster/tenant relationships after CSV parsing
         analyze_cluster_tenant_relationships(schedules)
 
@@ -3977,6 +4001,41 @@ def create_multi_workshop_from_group(
     )
 
 
+def _ensure_multiworkshop_lock_label(
+    multi_workshop_name: str,
+    namespace: str,
+    config: RHDPConfig,
+) -> None:
+    """Reconcile ``demo.redhat.com/lock-enabled`` on an existing MultiWorkshop.
+
+    The lock label is part of the create payload, but the ``already exists``
+    path only reconciled start/end dates — so MultiWorkshops created before the
+    label existed (or by an older Flow build) stayed unlocked on redeploy and
+    Babylon showed Lock off. Patch the label explicitly; metadata-only patches
+    are idempotent and do not bump ``metadata.generation``.
+    """
+    label_value = "true" if getattr(config, "resource_lock", True) else "false"
+    cmd = [
+        config.oc_command, "patch", "multiworkshop", multi_workshop_name,
+        "-n", namespace,
+        "--type", "merge",
+        "-p", json.dumps({"metadata": {"labels": {"demo.redhat.com/lock-enabled": label_value}}}),
+    ]
+    result = subprocess.run(
+        cmd, capture_output=True, text=True, timeout=config.timeout, env=_oc_env(config)
+    )
+    if result.returncode == 0:
+        logger.info(
+            "Reconciled MultiWorkshop %s lock-enabled=%s", multi_workshop_name, label_value
+        )
+    else:
+        logger.warning(
+            "Could not reconcile lock-enabled on MultiWorkshop %s: %s",
+            multi_workshop_name,
+            (result.stderr or "").strip(),
+        )
+
+
 def create_multi_workshop(
     schedule: WorkshopSchedule,
     config: RHDPConfig,
@@ -4282,6 +4341,14 @@ def create_multi_workshop(
                     schedule.namespace,
                     start_iso,
                     end_iso,
+                    config,
+                )
+
+                # Lock is enforced here, not just at create: an existing MW from an
+                # older build (or before the label existed) would otherwise stay unlocked.
+                _ensure_multiworkshop_lock_label(
+                    multi_workshop_name,
+                    schedule.namespace,
                     config,
                 )
 

@@ -223,10 +223,134 @@ class TestCreateMultiWorkshopEndDate(unittest.TestCase):
         mock_run.side_effect = dispatcher
         name = create_multi_workshop(schedule, config)
         self.assertEqual(name, "maw-exists")
-        self.assertEqual(len(patches), 1)
+        date_patches = [patch_body for patch_body in patches if "spec" in patch_body]
+        lock_patches = [patch_body for patch_body in patches if "metadata" in patch_body]
+        self.assertEqual(len(date_patches), 1)
         self.assertEqual(
-            patches[0]["spec"]["endDate"],
+            date_patches[0]["spec"]["endDate"],
             expected_end,
+        )
+        self.assertEqual(
+            lock_patches,
+            [{"metadata": {"labels": {"demo.redhat.com/lock-enabled": "true"}}}],
+        )
+
+
+
+class TestCreateMultiWorkshopLockLabel(unittest.TestCase):
+    """Existing MultiWorkshops must be relocked on redeploy, not just at create."""
+
+    @patch("rhdp_flow.cleanup_multi_asset_shell_workshops")
+    @patch("rhdp_flow._multiworkshop_asset_names", return_value=set())
+    @patch("rhdp_flow._ensure_multiworkshop_schedule_dates", return_value=True)
+    @patch("rhdp_flow._MULTI_ASSET_SHELL_CLEANUP_POLLS", (1, 0))
+    @patch("rhdp_flow.get_catalog_item_info", return_value={
+        "namespace": "babylon-catalog-event",
+        "displayName": "Asset A",
+    })
+    @patch("rhdp_flow.subprocess.run")
+    def test_already_exists_reconciles_lock_label(self, *mocks):
+        mock_run = mocks[0]
+        config = make_config(dry_run=False)
+        config.resource_lock = True
+        schedule = make_schedule(
+            is_multi_asset=True,
+            asset_cis="ci1.event",
+            multi_workshop_name="automation-xl1z",
+            provisioning_date="03/12/2026 10:00",
+            auto_stop="03/12/2026 18:00",
+            auto_destroy="05/12/2026 10:00",
+        )
+
+        lock_patches: list[dict] = []
+
+        def run(cmd, **kwargs):
+            # Workshop create for the asset shells succeeds; MW create says exists.
+            if cmd[1] == "create":
+                for i, arg in enumerate(cmd):
+                    if arg == "-f" and i + 1 < len(cmd):
+                        try:
+                            with open(cmd[i + 1]) as f:
+                                payload = json.load(f)
+                        except OSError:
+                            payload = {}
+                        if payload.get("kind") == "MultiWorkshop":
+                            return subprocess.CompletedProcess(
+                                cmd, 1, stdout="",
+                                stderr="Error from server (AlreadyExists): multiworkshops.babylon.gpte.redhat.com \"automation-xl1z\" already exists",
+                            )
+                return subprocess.CompletedProcess(cmd, 0, stdout="created", stderr="")
+            if cmd[1] == "get" and cmd[2] == "workshop":
+                # wait_for_workshop_id shape
+                return subprocess.CompletedProcess(
+                    cmd, 0,
+                    stdout=json.dumps({"metadata": {"labels": {"babylon.gpte.redhat.com/workshop-id": "abc12"}}}),
+                    stderr="",
+                )
+            if cmd[1] == "patch" and cmd[2] == "multiworkshop":
+                for i, arg in enumerate(cmd):
+                    if arg == "-p" and i + 1 < len(cmd):
+                        lock_patches.append(json.loads(cmd[i + 1]))
+                return subprocess.CompletedProcess(cmd, 0, stdout="patched", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        mock_run.side_effect = run
+        name = create_multi_workshop(schedule, config)
+
+        self.assertEqual(name, "automation-xl1z")
+        self.assertIn(
+            {"metadata": {"labels": {"demo.redhat.com/lock-enabled": "true"}}},
+            lock_patches,
+        )
+
+    @patch("rhdp_flow.cleanup_multi_asset_shell_workshops")
+    @patch("rhdp_flow._multiworkshop_asset_names", return_value=set())
+    @patch("rhdp_flow._ensure_multiworkshop_schedule_dates", return_value=True)
+    @patch("rhdp_flow._MULTI_ASSET_SHELL_CLEANUP_POLLS", (1, 0))
+    @patch("rhdp_flow.get_catalog_item_info", return_value={
+        "namespace": "babylon-catalog-event",
+        "displayName": "Asset A",
+    })
+    @patch("rhdp_flow.subprocess.run")
+    def test_resource_lock_off_writes_false(self, *mocks):
+        mock_run = mocks[0]
+        config = make_config(dry_run=False)
+        config.resource_lock = False
+        schedule = make_schedule(
+            is_multi_asset=True,
+            asset_cis="ci1.event",
+            multi_workshop_name="automation-xl1z",
+            provisioning_date="03/12/2026 10:00",
+            auto_stop="",
+            auto_destroy="05/12/2026 10:00",
+        )
+
+        lock_patches: list[dict] = []
+
+        def run(cmd, **kwargs):
+            if cmd[1] == "create":
+                return subprocess.CompletedProcess(cmd, 0, stdout="created", stderr="")
+            if cmd[1] == "get" and cmd[2] == "workshop":
+                return subprocess.CompletedProcess(
+                    cmd, 0,
+                    stdout=json.dumps({"metadata": {"labels": {"babylon.gpte.redhat.com/workshop-id": "abc12"}}}),
+                    stderr="",
+                )
+            if cmd[1] == "get" and cmd[2] == "multiworkshop":
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"spec": {}}), stderr="")
+            if cmd[1] == "patch" and cmd[2] == "multiworkshop":
+                for i, arg in enumerate(cmd):
+                    if arg == "-p" and i + 1 < len(cmd):
+                        lock_patches.append(json.loads(cmd[i + 1]))
+                return subprocess.CompletedProcess(cmd, 0, stdout="patched", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        mock_run.side_effect = run
+        create_multi_workshop(schedule, config)
+
+        self.assertIn(
+            {"metadata": {"labels": {"demo.redhat.com/lock-enabled": "false"}}},
+            lock_patches,
         )
 
 

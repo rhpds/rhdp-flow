@@ -76,7 +76,12 @@ WG Off,openshift-cnv.ocp-virt-roadshow-multi-user.prod,user-bbethell-redhat-com,
         schedules = read_csv_input(path)
         assert len(schedules) == 2
         assert schedules[0].multi_workshop_name == "summit-demo-2026"
-        assert schedules[0].is_multi_asset is False
+        # Grouped rows are promoted to one multi-asset group so deploy builds a
+        # MultiWorkshop instead of two standalone Workshops.
+        assert schedules[0].is_multi_asset is True
+        assert schedules[1].is_multi_asset is True
+        assert "openshift-cnv" in schedules[0].asset_cis
+        assert "zt-ansiblebu" in schedules[0].asset_cis
 
     def test_instances_and_concurrency(self):
         path = self._write(INSTANCES_AND_CONCURRENCY_CSV)

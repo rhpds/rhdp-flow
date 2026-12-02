@@ -457,8 +457,10 @@ class TestCSVParsing(unittest.TestCase):
         self.assertEqual(len(schedules), 2)
         self.assertEqual(schedules[0].multi_workshop_name, "summit-demo-2026")
         self.assertEqual(schedules[1].multi_workshop_name, "summit-demo-2026")
-        # Grouped format: Multi_Asset is NOT set; rows share Multi_Workshop_Name
-        self.assertFalse(schedules[0].is_multi_asset)
+        # Grouped format: Multi_Asset is not in the CSV, but sharing a
+        # Multi_Workshop_Name promotes the rows into one multi-asset group.
+        self.assertTrue(schedules[0].is_multi_asset)
+        self.assertIn("openshift-cnv", schedules[0].asset_cis)
 
     def test_count_and_concurrency(self):
         path = self._write(COUNT_EXPANSION_CSV)
