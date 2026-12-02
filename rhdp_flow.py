@@ -1765,22 +1765,22 @@ def build_resource_claim_payload(
     now = datetime.now(UTC)
     if not provisioning_dt:
         provisioning_dt = now
-    if not auto_stop_dt:
-        auto_stop_dt = provisioning_dt + timedelta(hours=8)
+    # No Auto_Stop in the CSV means the workshop should not auto-stop. Keep the
+    # provider parameter empty instead of inventing a start+8h window.
     if not auto_destroy_dt:
         auto_destroy_dt = provisioning_dt + timedelta(days=2)
     
     # Ensure all dates are in UTC
     if provisioning_dt.tzinfo is None:
         provisioning_dt = provisioning_dt.replace(tzinfo=UTC)
-    if auto_stop_dt.tzinfo is None:
+    if auto_stop_dt is not None and auto_stop_dt.tzinfo is None:
         auto_stop_dt = auto_stop_dt.replace(tzinfo=UTC)
     if auto_destroy_dt.tzinfo is None:
         auto_destroy_dt = auto_destroy_dt.replace(tzinfo=UTC)
     
     # Calculate timestamps
     start_timestamp = format_iso8601(provisioning_dt)
-    stop_timestamp = format_iso8601(auto_stop_dt)
+    stop_timestamp = format_iso8601(auto_stop_dt) if auto_stop_dt else ""
     destroy_timestamp = format_iso8601(auto_destroy_dt)
 
     parameter_values = _provider_parameter_values(schedule, start_timestamp, stop_timestamp)
@@ -1976,6 +1976,7 @@ def build_workshop_resource_dict(
         "accessPassword": resourceclaim_payload["spec"].get("accessPassword", ""),
         "actionSchedule": {
             "start": param_values.get("start_timestamp", ""),
+            # stop_timestamp is empty when the CSV asked for no auto-stop.
             "stop": param_values.get("stop_timestamp", ""),
         },
         "lifespan": {
@@ -2062,6 +2063,7 @@ def build_workshop_provision_dict(
             "enableResourcePools": config.enable_resource_pools,
             "actionSchedule": {
                 "start": param_values.get("start_timestamp", ""),
+                # stop_timestamp is empty when the CSV asked for no auto-stop.
                 "stop": param_values.get("stop_timestamp", ""),
             },
             "lifespan": {
@@ -4019,7 +4021,7 @@ def create_multi_workshop(
                 catalog_ns = catalog_info.get('namespace', 'babylon-catalog-prod')
                 pv: dict = {
                     'start_timestamp': start_iso,
-                    'stop_timestamp': format_iso8601(parse_date_time(schedule.auto_stop)) if schedule.auto_stop else end_iso,
+                    'stop_timestamp': format_iso8601(parse_date_time(schedule.auto_stop)) if schedule.auto_stop else '',
                 }
                 if asset_num_users and sample_ci in asset_num_users:
                     pv['num_users'] = asset_num_users[sample_ci]
@@ -4102,7 +4104,7 @@ def create_multi_workshop(
             # Build a minimal ResourceClaim payload for this asset
             asset_param_values: dict = {
                 'start_timestamp': start_iso,
-                'stop_timestamp': format_iso8601(parse_date_time(schedule.auto_stop)) if schedule.auto_stop else end_iso,
+                'stop_timestamp': format_iso8601(parse_date_time(schedule.auto_stop)) if schedule.auto_stop else '',
             }
             # Per-asset num_users from sheet (optional) overrides schedule-level users
             if asset_num_users and asset_ci in asset_num_users:
@@ -4194,6 +4196,9 @@ def create_multi_workshop(
         logger.info(f"Creating MultiWorkshop '{multi_workshop_name}' with {len(assets)} assets...")
 
         mw_labels = {}
+        # Babylon Lock toggle — Labagator builds MultiWorkshops locked; Flow must
+        # too (Babylon only locks the child asset Workshops on its own).
+        mw_labels["demo.redhat.com/lock-enabled"] = "true" if getattr(config, "resource_lock", True) else "false"
         _stamp_labagator_labels(
             mw_labels,
             event_id=getattr(schedule, "event_id", "") or "",
