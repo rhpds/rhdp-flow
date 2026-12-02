@@ -1914,6 +1914,22 @@ def export_dry_run_manifest_yaml(config: RHDPConfig, filename_stem: str, manifes
     return str(path)
 
 
+def _action_schedule(param_values: dict) -> dict:
+    """Build ``spec.actionSchedule``, omitting ``stop`` when no Auto_stop was supplied.
+
+    The Babylon Workshop/WorkshopProvision CRDs type ``stop`` as a ``date-time``,
+    so sending ``"stop": ""`` is rejected with
+    ``spec.actionSchedule.stop in body must be of type date-time``. A schedule
+    with no Auto_stop must omit the key entirely ("no auto-stop"), which is the
+    same shape ``lib/dependency_babylon.py`` uses.
+    """
+    action_schedule: dict = {"start": param_values.get("start_timestamp", "")}
+    stop = str(param_values.get("stop_timestamp") or "").strip()
+    if stop:
+        action_schedule["stop"] = stop
+    return action_schedule
+
+
 def build_workshop_resource_dict(
     workshop_name_or_prefix: str,
     namespace: str,
@@ -1974,11 +1990,7 @@ def build_workshop_resource_dict(
     workshop_spec = {
         "displayName": workshop_display_name,
         "accessPassword": resourceclaim_payload["spec"].get("accessPassword", ""),
-        "actionSchedule": {
-            "start": param_values.get("start_timestamp", ""),
-            # stop_timestamp is empty when the CSV asked for no auto-stop.
-            "stop": param_values.get("stop_timestamp", ""),
-        },
+        "actionSchedule": _action_schedule(param_values),
         "lifespan": {
             "start": param_values.get("start_timestamp", ""),
             "end": resourceclaim_payload["spec"]["lifespan"]["end"],
@@ -2061,11 +2073,7 @@ def build_workshop_provision_dict(
             "count": count_val,
             "concurrency": concurrency_val,
             "enableResourcePools": config.enable_resource_pools,
-            "actionSchedule": {
-                "start": param_values.get("start_timestamp", ""),
-                # stop_timestamp is empty when the CSV asked for no auto-stop.
-                "stop": param_values.get("stop_timestamp", ""),
-            },
+            "actionSchedule": _action_schedule(param_values),
             "lifespan": {
                 "start": param_values.get("start_timestamp", ""),
                 "end": resourceclaim_payload["spec"]["lifespan"]["end"],
@@ -7387,8 +7395,10 @@ def extend_destroy_time(schedules, config, days, hours):
 def disable_autostop(schedules, config):
     """Remove the auto-stop schedule from workshops so they run until stopped or destroyed.
 
-    Patches spec.actionSchedule.stop to empty string on each matching Workshop
-    and WorkshopProvision resource.
+    Removes spec.actionSchedule.stop from each matching Workshop and
+    WorkshopProvision resource. The CRDs type that field as a date-time, so
+    patching it to "" would be rejected; a JSON-patch remove is the only valid
+    way to clear it.
     """
     env = os.environ.copy()
     if config.kubeconfig_path:
@@ -7437,8 +7447,8 @@ def disable_autostop(schedules, config):
             patch_cmd = [
                 config.oc_command, "patch", "workshop", name,
                 "-n", ns,
-                "--type", "merge",
-                "-p", json.dumps({"spec": {"actionSchedule": {"stop": ""}}}),
+                "--type", "json",
+                "-p", json.dumps([{"op": "remove", "path": "/spec/actionSchedule/stop"}]),
             ]
             logger.info(f"Clearing auto-stop for workshop {name} (was: {current_stop})")
             pr = subprocess.run(patch_cmd, capture_output=True, text=True, timeout=config.timeout, env=env)
@@ -7478,8 +7488,8 @@ def disable_autostop(schedules, config):
             patch_cmd = [
                 config.oc_command, "patch", "workshopprovision", wp_name,
                 "-n", ns,
-                "--type", "merge",
-                "-p", json.dumps({"spec": {"actionSchedule": {"stop": ""}}}),
+                "--type", "json",
+                "-p", json.dumps([{"op": "remove", "path": "/spec/actionSchedule/stop"}]),
             ]
             logger.info(f"Clearing auto-stop for provision {wp_name} (was: {wp_stop})")
             pr = subprocess.run(patch_cmd, capture_output=True, text=True, timeout=config.timeout, env=env)
