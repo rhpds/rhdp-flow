@@ -639,8 +639,13 @@ def _result_to_response(r: DeploymentResult) -> DeploymentResultResponse:
     return DeploymentResultResponse(**asdict(r))
 
 
-def _ingest_schedule_csv_text(text: str, filename: str) -> UploadResponse:
-    """Parse CSV text, replace in-memory schedules, return upload response."""
+def _ingest_schedule_csv_text(text: str, filename: str, *, merge: bool = False) -> UploadResponse:
+    """Parse CSV text into in-memory schedules and return the upload response.
+
+    ``merge=False`` (UI upload) replaces the list; ``merge=True`` (Labagator
+    import) unions by (ci, namespace, session_date, session_start) so importing
+    one day cannot wipe the others.
+    """
     from api.services.num_users_validation import validate_num_users_in_sessions
 
     text = text.lstrip("\ufeff")
@@ -682,7 +687,7 @@ def _ingest_schedule_csv_text(text: str, filename: str) -> UploadResponse:
             },
         )
     with _state_lock:
-        ws.schedules = schedules
+        ws.schedules = _merge_schedules_for_deploy(ws.schedules, schedules) if merge else schedules
         ws.current_filename = filename
         ws.csv_filepath = tmp.name
         _save_schedules()
@@ -1278,8 +1283,11 @@ async def upload_csv(request: Request, file: UploadFile = File(...), _key=Depend
 
 @router.post("/schedules/import-from-labagator", response_model=UploadResponse)
 def import_from_labagator(body: LabagatorImportRequest, _key=Depends(verify_api_key)):
-    """Ingest a Flow-format CSV previously fetched from Labagator via /schedules/labagator-preview."""
-    return _ingest_schedule_csv_text(body.csv_text, body.filename)
+    """Ingest a Flow-format CSV previously fetched from Labagator via /schedules/labagator-preview.
+
+    Merges into the existing schedule set (a day import must not wipe other days).
+    """
+    return _ingest_schedule_csv_text(body.csv_text, body.filename, merge=True)
 
 
 @router.post("/schedules/import-labagator", response_model=UploadResponse)
