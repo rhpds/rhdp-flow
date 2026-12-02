@@ -4933,6 +4933,16 @@ def _get_workshop_for_ci(
     return None
 
 
+def _schedule_namespace(schedule, fallback: str) -> str:
+    """Per-row Namespace column, else the run-wide namespace.
+
+    A day's CSV spans several session namespaces (event-42-…-1230/-1515/…).
+    QA used the run-wide value for every row, so it checked another day's
+    identically-named Workshop (e.g. 0/5 active) and failed rows that were 5/5.
+    """
+    return (getattr(schedule, "namespace", "") or "").strip() or fallback
+
+
 def _get_workshop_provision_readiness(
     namespace: str,
     ci: str,
@@ -5058,7 +5068,7 @@ def qa2_verify_setup(
     # For each CI in the schedule, get matching ResourceClaims
     all_resourceclaims = []
     for schedule in scheduled_items:
-        rcs = list_scheduled_resourceclaims(namespace, config, ci_filter=schedule.ci)
+        rcs = list_scheduled_resourceclaims(_schedule_namespace(schedule, namespace), config, ci_filter=schedule.ci)
         all_resourceclaims.extend(rcs)
     
     # Remove duplicates by name
@@ -5077,7 +5087,11 @@ def qa2_verify_setup(
     from lib.selfpacedlab_deploy import is_selfpaced_schedule, qa_selfpaced_setup_result
 
     # Check each scheduled item from CSV
+    run_namespace = namespace
     for schedule in scheduled_items:
+        # Every lookup below (RCs, WorkshopProvision, MultiWorkshop, Workshop)
+        # must use THIS row's namespace, not the run-wide one.
+        namespace = _schedule_namespace(schedule, run_namespace)
         if is_selfpaced_schedule(schedule):
             results.append(qa_selfpaced_setup_result(schedule, namespace, config))
             continue
@@ -5469,7 +5483,7 @@ def qa3_verify_deployment_status(
     # Get all scheduled ResourceClaims from namespace
     all_resourceclaims = []
     for schedule in scheduled_items:
-        rcs = list_scheduled_resourceclaims(namespace, config, ci_filter=schedule.ci)
+        rcs = list_scheduled_resourceclaims(_schedule_namespace(schedule, namespace), config, ci_filter=schedule.ci)
         all_resourceclaims.extend(rcs)
     
     # Remove duplicates by name
@@ -5488,7 +5502,11 @@ def qa3_verify_deployment_status(
     from lib.selfpacedlab_deploy import is_selfpaced_schedule, qa_selfpaced_health_result
 
     # Check each scheduled item from CSV
+    run_namespace = namespace
     for schedule in scheduled_items:
+        # Every lookup below (RCs, WorkshopProvision, MultiWorkshop, Workshop)
+        # must use THIS row's namespace, not the run-wide one.
+        namespace = _schedule_namespace(schedule, run_namespace)
         if is_selfpaced_schedule(schedule):
             results.append(qa_selfpaced_health_result(schedule, namespace, config))
             continue
