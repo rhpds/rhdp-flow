@@ -75,6 +75,34 @@ def _expected_total_seats(schedule: "WorkshopSchedule") -> int | None:
     return None
 
 
+def _match_multiworkshop(multiworkshops: list[dict], schedule: "WorkshopSchedule") -> dict | None:
+    """Pick the MultiWorkshop that belongs to this schedule.
+
+    MUST NOT match on ``spec.name``. Flow stamps every MultiWorkshop it creates
+    with ``spec.name = "automation"``, so that clause is true of every object in
+    the namespace and the old ``or`` picked whichever happened to be listed
+    first — QA then compared this schedule's expected seats against another
+    workshop's numberSeats (LB2062, 120 seats, was checked against a 60-seat
+    MultiWorkshop and reported "expected 120, got 60").
+
+    ``spec.displayName`` is set from the schedule's workshop name at creation, so
+    it identifies the object. The resource name is a fallback only.
+    """
+    want = str(getattr(schedule, "workshop_name", "") or "").strip()
+    if not want:
+        return None
+    fallback = None
+    for mw in multiworkshops or []:
+        if not isinstance(mw, dict):
+            continue
+        spec = mw.get("spec") or {}
+        if str(spec.get("displayName") or "").strip() == want:
+            return mw
+        if fallback is None and str((mw.get("metadata") or {}).get("name") or "").strip() == want:
+            fallback = mw
+    return fallback
+
+
 def _provider_parameter_values(
     schedule: "WorkshopSchedule", start_timestamp: str, stop_timestamp: str
 ) -> dict:
@@ -5220,12 +5248,7 @@ def qa2_verify_setup(
                     multiworkshops = data.get('items', [])
                     
                     # Find MultiWorkshop matching our schedule (check by spec.name or displayName)
-                    matching_mw = None
-                    for mw in multiworkshops:
-                        spec = mw.get('spec', {})
-                        if spec.get('name') == 'automation' or spec.get('displayName') == schedule.workshop_name:
-                            matching_mw = mw
-                            break
+                    matching_mw = _match_multiworkshop(multiworkshops, schedule)
                     
                     if matching_mw:
                         mw_name = matching_mw.get('metadata', {}).get('name', 'unknown')
@@ -5656,12 +5679,7 @@ def qa3_verify_deployment_status(
                     multiworkshops = data.get('items', [])
                     
                     # Find MultiWorkshop matching our schedule
-                    matching_mw = None
-                    for mw in multiworkshops:
-                        spec = mw.get('spec', {})
-                        if spec.get('name') == 'automation' or spec.get('displayName') == schedule.workshop_name:
-                            matching_mw = mw
-                            break
+                    matching_mw = _match_multiworkshop(multiworkshops, schedule)
                     
                     if matching_mw:
                         mw_name = matching_mw.get('metadata', {}).get('name', 'unknown')
