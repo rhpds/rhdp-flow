@@ -3933,6 +3933,26 @@ def cleanup_multi_asset_shell_workshops(
 _MULTI_ASSET_SHELL_CLEANUP_POLLS = (6, 5)
 
 
+def _multi_asset_entry(asset_ci: str, workshop_name: str, catalog_ns: str, display_name: str) -> dict:
+    """MultiWorkshop.spec.assets entry for one Flow-created asset shell.
+
+    Never include ``workshopId``. The Babylon MultiWorkshop controller replaces
+    the shell with its own owned Workshop (new name, new id) and rewrites
+    ``name``/``namespace`` on the asset, but copies any existing ``workshopId``
+    through unchanged. Flow then deletes the shell, so a seeded shell id is a
+    dead /workshop/<id> link on the /event portal page. Before babylon#4052
+    nothing corrected it; after #4052 it is corrected on the next manage()
+    pass. Leaving it unset lets Babylon fill the real id from the start.
+    """
+    return {
+        'displayName': display_name,
+        'key': asset_ci,
+        'name': workshop_name,
+        'namespace': catalog_ns,
+        'type': 'Workshop',
+    }
+
+
 def create_multi_workshop_from_group(
     group_schedules: list[WorkshopSchedule],
     config: RHDPConfig,
@@ -4241,15 +4261,8 @@ def create_multi_workshop(
             workshop_id = wait_for_workshop_id(workshop_name, schedule.namespace, config, max_wait=120)
 
             if workshop_id:
-                assets.append({
-                    'displayName': display_name,
-                    'key': asset_ci,
-                    'name': workshop_name,
-                    'namespace': catalog_ns,
-                    'type': 'Workshop',
-                    'workshopId': workshop_id
-                })
-                logger.info(f"✅ Asset {asset_ci} ready with ID: {workshop_id}")
+                assets.append(_multi_asset_entry(asset_ci, workshop_name, catalog_ns, display_name))
+                logger.info(f"✅ Asset {asset_ci} shell ready (shell ID {workshop_id}; portal ID assigned by Babylon)")
             else:
                 logger.warning(f"⚠️  Asset {asset_ci} (Workshop {workshop_name}) did not get an ID, skipping...")
 
