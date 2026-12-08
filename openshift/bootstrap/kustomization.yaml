@@ -1,0 +1,17 @@
+# BOOTSTRAP ONLY — workloads whose specs contain immutable selectors.
+#
+# deploy.sh applies this once, when the namespace has no Deployment yet. It is
+# deliberately excluded from openshift/base: re-applying it against an existing
+# install fails (selectors are immutable) and the live selectors have drifted
+# from these manifests anyway. Day-to-day the Deployment is rolled by the
+# ImageStream trigger and tuned with `oc set resources`.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+commonLabels:
+  app.kubernetes.io/name: rhdp-scheduler
+  app.kubernetes.io/part-of: rhdp-scheduler
+
+resources:
+  - deployment.yaml
+  - postgres-sts.yaml

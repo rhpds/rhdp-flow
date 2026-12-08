@@ -1,0 +1,20 @@
+# Postgres Service — steady-state resource, safe to re-apply (Service
+# selectors are mutable). The StatefulSet itself lives in openshift/bootstrap.
+# Durable Flow workspace database (Postgres).
+# Secret rhdp-flow-db is created out-of-band — see postgres-secret.example.yaml.
+# It is deliberately NOT in the kustomization: applying a git copy would reset
+# the live password to CHANGE_ME and lock the app out of Postgres.
+apiVersion: v1
+kind: Service
+metadata:
+  name: rhdp-flow-postgres
+  labels:
+    app.kubernetes.io/name: rhdp-flow-postgres
+    app.kubernetes.io/component: postgres
+spec:
+  selector:
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432

@@ -12,6 +12,10 @@
 #   ./deploy.sh [dev|prod] dry-run            # render manifests only
 #   ./deploy.sh [dev|prod] rollback           # rollback to previous deployment
 #
+# Workloads (Deployment + Postgres StatefulSet) are applied once, on a fresh
+# namespace, from openshift/bootstrap — their selectors are immutable and have
+# drifted from these manifests, so re-applying them against a live namespace fails.
+#
 # Manifests are NOT applied by default. The overlay still carries placeholder
 # values (SOUNDCHECK_URL "", DB password CHANGE_ME) and the live Deployments
 # have drifted selectors, so a blind apply is destructive and fails closed.
@@ -122,8 +126,19 @@ else
 fi
 echo ""
 
-# Step 3: Validate and apply Kustomize manifests (opt-in)
-echo "--- Step 3/6: Apply Kustomize manifests ---"
+# Step 3: Bootstrap workloads (fresh install only)
+echo "--- Step 3/7: Bootstrap workloads ---"
+if oc get deployment rhdp-scheduler -n "$NAMESPACE" &>/dev/null; then
+  echo "  Deployment already exists — skipping (immutable selectors, not re-applied)."
+  echo "  Roll the app with the ImageStream trigger or 'oc rollout restart'."
+else
+  echo "  No Deployment found — applying openshift/bootstrap (Deployment + Postgres StatefulSet)..."
+  oc kustomize openshift/bootstrap | oc apply -n "$NAMESPACE" -f -
+fi
+echo ""
+
+# Step 4: Validate and apply Kustomize manifests (opt-in)
+echo "--- Step 4/7: Apply Kustomize manifests ---"
 if [[ "$APPLY_MANIFESTS" != "true" ]]; then
   echo "  Skipped — build + rollout only. Pass --apply-manifests to apply overlay changes."
   echo "  (Secrets are never applied from git; see openshift/base/secret.example.yaml.)"
@@ -139,8 +154,8 @@ else
 fi
 echo ""
 
-# Step 4: Grant least-privilege RBAC to ServiceAccount
-echo "--- Step 4/6: Grant RBAC permissions ---"
+# Step 5: Grant least-privilege RBAC to ServiceAccount
+echo "--- Step 5/7: Grant RBAC permissions ---"
 # Migrate from legacy cluster-reader to custom rhdp-scheduler ClusterRole
 if oc get clusterrolebinding rhdp-scheduler-cluster-reader-"$ENV" &>/dev/null; then
   echo "  Removing legacy cluster-reader binding..."
@@ -156,8 +171,8 @@ else
 fi
 echo ""
 
-# Step 5: Trigger binary build from local source and wait
-echo "--- Step 5/6: Build from local source ---"
+# Step 6: Trigger binary build from local source and wait
+echo "--- Step 6/7: Build from local source ---"
 echo "  Preparing clean build directory..."
 BUILD_DIR="/tmp/rhdp-scheduler-build-$$"
 rm -rf "$BUILD_DIR"
@@ -188,8 +203,8 @@ else
 fi
 echo ""
 
-# Step 6: Wait for rollout (auto-rollback on failure)
-echo "--- Step 6/6: Wait for rollout ---"
+# Step 7: Wait for rollout (auto-rollback on failure)
+echo "--- Step 7/7: Wait for rollout ---"
 oc rollout restart deployment/rhdp-scheduler -n "$NAMESPACE"
 if ! oc rollout status deployment/rhdp-scheduler -n "$NAMESPACE" --timeout=120s; then
   echo ""
