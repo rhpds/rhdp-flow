@@ -15,7 +15,8 @@ resources:
   - clusterrolebinding.yaml
   - cluster-targets-rbac.yaml
   - configmap.yaml
-  - secret.yaml
+  # Secrets are NOT applied from git — see secret.example.yaml /
+  # postgres-secret.example.yaml. Applying placeholders blanks live values.
   - pvc.yaml
   - postgres.yaml
   - deployment.yaml

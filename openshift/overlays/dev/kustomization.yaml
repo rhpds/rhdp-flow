@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-namespace: rhdp-scheduler-dev
+namespace: rhdp-flow-dev
 
 resources:
   - ../../base
@@ -22,3 +22,12 @@ patches:
         path: /spec/template/spec/containers/0/resources/limits/memory
         value: 256Mi
 
+  # Per-environment config the base cannot know. Without this, applying the
+  # ConfigMap would blank SOUNDCHECK_URL back to "" and break QA3 soundcheck.
+  - target:
+      kind: ConfigMap
+      name: rhdp-scheduler-config
+    patch: |
+      - op: replace
+        path: /data/SOUNDCHECK_URL
+        value: https://showroom-soundcheck.apps.ocpv-infra01.dal12.infra.demo.redhat.com

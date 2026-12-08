@@ -7,25 +7,45 @@
 #   3. ./deploy.sh [dev|prod] — Remote OpenShift cluster (this script, for staging/production)
 #
 # Usage:
-#   ./deploy.sh [dev|prod]           # full deploy (default: dev)
-#   ./deploy.sh [dev|prod] dry-run   # render manifests only
-#   ./deploy.sh [dev|prod] rollback  # rollback to previous deployment
+#   ./deploy.sh [dev|prod]                    # build + roll out the app (default: dev)
+#   ./deploy.sh [dev|prod] --apply-manifests  # also apply the kustomize overlay
+#   ./deploy.sh [dev|prod] dry-run            # render manifests only
+#   ./deploy.sh [dev|prod] rollback           # rollback to previous deployment
+#
+# Manifests are NOT applied by default. The overlay still carries placeholder
+# values (SOUNDCHECK_URL "", DB password CHANGE_ME) and the live Deployments
+# have drifted selectors, so a blind apply is destructive and fails closed.
+# Secrets are never applied from git: see openshift/base/secret.example.yaml.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+# Overlays and the build context are relative to the repo root, not scripts/.
+cd "$SCRIPT_DIR/.."
 
 ENV="${1:-dev}"
-DRY_RUN="${2:-}"
+shift || true
+DRY_RUN=""
+APPLY_MANIFESTS="false"
+for arg in "$@"; do
+  case "$arg" in
+    dry-run|rollback) DRY_RUN="$arg" ;;
+    --apply-manifests) APPLY_MANIFESTS="true" ;;
+    *) echo "Unknown argument: $arg"; exit 1 ;;
+  esac
+done
 
 # Environment config
 case "$ENV" in
   dev)
-    NAMESPACE="rhdp-scheduler-dev"
+    # Labagator's dev LABAGATOR_FLOW_API_URL is rhdp-flow-dev.apps... — the
+    # rhdp-scheduler-dev namespace is a stale duplicate nobody points at.
+    NAMESPACE="rhdp-flow-dev"
     OVERLAY="openshift/overlays/dev"
     ;;
   prod)
-    NAMESPACE="rhdp-scheduler"
+    # Labagator's prod LABAGATOR_FLOW_API_URL is rhdp-flow.apps... — the
+    # rhdp-scheduler namespace is a stale duplicate nobody points at.
+    NAMESPACE="rhdp-flow"
     OVERLAY="openshift/overlays/prod"
     ;;
   *)
@@ -102,14 +122,21 @@ else
 fi
 echo ""
 
-# Step 3: Validate and apply Kustomize manifests
+# Step 3: Validate and apply Kustomize manifests (opt-in)
 echo "--- Step 3/6: Apply Kustomize manifests ---"
-echo "  Validating manifests (server dry-run)..."
-if ! oc apply -k "$OVERLAY" --dry-run=server -o yaml >/dev/null 2>&1; then
-  echo "  WARNING: Server-side dry-run found issues. Applying anyway..."
+if [[ "$APPLY_MANIFESTS" != "true" ]]; then
+  echo "  Skipped — build + rollout only. Pass --apply-manifests to apply overlay changes."
+  echo "  (Secrets are never applied from git; see openshift/base/secret.example.yaml.)"
+else
+  echo "  Validating manifests (server dry-run)..."
+  if ! oc apply -k "$OVERLAY" --dry-run=server -o yaml >/dev/null 2>&1; then
+    echo "  ERROR: server-side dry-run failed — nothing was applied."
+    echo "         Inspect with: oc apply -k $OVERLAY --dry-run=server"
+    exit 1
+  fi
+  oc apply -k "$OVERLAY"
+  echo "  Manifests applied."
 fi
-oc apply -k "$OVERLAY"
-echo "  Manifests applied."
 echo ""
 
 # Step 4: Grant least-privilege RBAC to ServiceAccount
@@ -140,7 +167,7 @@ rsync -a --exclude='node_modules' --exclude='.git' --exclude='videos' \
   --exclude='.claude' --exclude='.memory' --exclude='.playwright-mcp' \
   --exclude='__pycache__' --exclude='.venv' --exclude='tests' \
   --exclude='.mcp.json' --exclude='.pytest_cache' \
-  "$SCRIPT_DIR/" "$BUILD_DIR/"
+  ./ "$BUILD_DIR/"
 echo "  Uploading source from $BUILD_DIR ($(du -sh "$BUILD_DIR" | cut -f1))..."
 oc start-build rhdp-scheduler --from-dir="$BUILD_DIR" -n "$NAMESPACE" --follow 2>&1 || true
 rm -rf "$BUILD_DIR"

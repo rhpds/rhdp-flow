@@ -1,16 +1,7 @@
 # Durable Flow workspace database (Postgres).
-# Password comes from Secret rhdp-flow-db (RHDP_DB_PASSWORD).
-apiVersion: v1
-kind: Secret
-metadata:
-  name: rhdp-flow-db
-type: Opaque
-stringData:
-  POSTGRES_USER: rhdpflow
-  POSTGRES_DB: rhdpflow
-  # Overwritten at deploy time with a real password (do not leave CHANGE_ME in live).
-  RHDP_DB_PASSWORD: "CHANGE_ME"
----
+# Secret rhdp-flow-db is created out-of-band — see postgres-secret.example.yaml.
+# It is deliberately NOT in the kustomization: applying a git copy would reset
+# the live password to CHANGE_ME and lock the app out of Postgres.
 apiVersion: v1
 kind: Service
 metadata:
