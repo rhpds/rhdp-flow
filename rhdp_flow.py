@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from argparse import ArgumentParser
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -296,6 +296,13 @@ def _copy_labagator_event_id_label(src_labels: dict, dest_labels: dict) -> None:
             dest_labels[key] = str(val)
 
 
+# Flow's default WorkshopProvision ``spec.startDelay`` ("Provision Start
+# Interval") when a row does not set one. Babylon's CRD default is 10s, but Flow
+# has always paced at 30s to avoid flooding the provisioning infrastructure, so
+# a blank/absent value keeps 30 to preserve existing behaviour.
+DEFAULT_PROVISION_START_INTERVAL = 30
+
+
 @dataclass
 class WorkshopSchedule:
     """Represents a workshop schedule from input CSV"""
@@ -320,7 +327,13 @@ class WorkshopSchedule:
     multi_workshop_name: str = ""  # Optional custom name for multi-asset workshop (e.g., "automation-test" or "test-qvvdw")
     users: int | None = None  # Optional; when omitted/empty we don't set num_users
     instances: int | None = None  # Optional; WorkshopProvision spec.count / MultiWorkshop numberSeats when Users unset; not sent on ResourceClaim-only deploy (Enable_workshop_interface False)
-    concurrency: int | None = None  # Optional; WorkshopProvision concurrency (default 1)
+    concurrency: int | None = None  # Optional; WorkshopProvision spec.concurrency (Provision Concurrency; default 1)
+    provision_start_interval: int | None = None  # Optional; WorkshopProvision spec.startDelay seconds (Provision Start Interval; default 30)
+    # Per-asset overrides for multi-asset workshops, keyed by asset CI. Babylon's
+    # MultiWorkshop CRD has no per-asset concurrency/startDelay, so these are
+    # applied to the child WorkshopProvisions after the controller creates them.
+    asset_concurrencies: dict[str, int] = field(default_factory=dict)
+    asset_start_intervals: dict[str, int] = field(default_factory=dict)
     salesforce_ids: str = ""  # Semicolon-separated salesforce items, e.g. "opportunity:71456169;campaign:701Pe;project:P144" or plain ID
     salesforce_type: str = "opportunity"  # Default type when salesforce_ids has no type prefix (opportunity, campaign, project, cdh)
     aws_regions: str = ""  # Optional comma-separated AWS regions for multi-region deployment (e.g., "us-east-1,eu-west-1")
@@ -991,6 +1004,9 @@ class RHDPConfig:
         self.white_glove = True
         self.redirect = True
         self.base_domain = "integration.demo.redhat.com"
+        # Seconds to wait for the Babylon MultiWorkshop controller to create the
+        # child WorkshopProvisions before giving up on per-asset knob patches.
+        self.multi_asset_knob_wait = 180
         # When set with dry_run, write ResourceClaim / Workshop / WorkshopProvision YAMLs here
         self.dry_run_export_yaml_dir: str | None = None
         self.dry_run_yaml_export_seq: int = 0
@@ -1154,7 +1170,12 @@ def read_csv_input(filepath: str) -> list[WorkshopSchedule]:
     - Auto-destroy (or Auto-destroy (UTC))
 
     Optional columns (all): Workshop Name, Multi_Asset, Asset_CIs,
-    Multi_Workshop_Name, Concurrency, Instances, Salesforce IDs (alias campaign_id),
+    Multi_Workshop_Name, Provision_Concurrency (alias Concurrency),
+    Provision_Start_Interval (aliases Start_Delay / provision_start_delay),
+    Asset_Provision_Concurrency / Asset_Provision_Start_Interval
+    ("ci=value,ci2=value" maps for multi-asset rows — the MultiWorkshop CRD has
+    no per-asset knobs, so Flow patches the child WorkshopProvisions after the
+    controller creates them), Instances, Salesforce IDs (alias campaign_id),
     Salesforce_Type, Count, AWS_Region, Redirect, Catalog_Namespace, Showroom_Repo,
     Showroom_Ref, Showroom_NoVNC, Showroom_Zerotouch, Item_Type, Cluster_CI.
 
@@ -1261,7 +1282,26 @@ def read_csv_input(filepath: str) -> list[WorkshopSchedule]:
                     # Support both "Instances" and "Workshop_instance_count" column names
                     instances_key = header_map.get("instances") or header_map.get("workshop_instance_count")
                     instances_str = row.get(instances_key, "").strip() if instances_key else ""
-                    concurrency_str = row.get(header_map.get('concurrency', 'Concurrency'), '').strip()
+                    # Provision Concurrency — canonical column, plus the legacy "Concurrency" alias.
+                    concurrency_key = header_map.get('provision_concurrency') or header_map.get('concurrency', 'Concurrency')
+                    concurrency_str = row.get(concurrency_key, '').strip()
+                    # Provision Start Interval (WorkshopProvision spec.startDelay seconds).
+                    # Accept the canonical column plus older/hand-written aliases.
+                    start_interval_str = ""
+                    for _start_interval_alias in (
+                        'provision_start_interval',
+                        'provision_start_delay',
+                        'start_delay',
+                        'startdelay',
+                    ):
+                        if _start_interval_alias in header_map:
+                            start_interval_str = (row.get(header_map[_start_interval_alias]) or '').strip()
+                            break
+                    # Per-asset knobs for multi-asset rows: "ci=value,ci2=value".
+                    _asset_conc_key = header_map.get('asset_provision_concurrency')
+                    _asset_interval_key = header_map.get('asset_provision_start_interval')
+                    asset_concurrency_str = (row.get(_asset_conc_key) or '').strip() if _asset_conc_key else ""
+                    asset_interval_str = (row.get(_asset_interval_key) or '').strip() if _asset_interval_key else ""
                     salesforce_ids = row.get(header_map.get('salesforce ids', header_map.get('campaign_id', 'Salesforce IDs')), '').strip()
                     salesforce_type = row.get(header_map.get('salesforce_type', header_map.get('salesforce type', 'Salesforce_Type')), '').strip().lower() or 'opportunity'
                     count_str = row.get(header_map.get('count', 'Count'), '').strip()
@@ -1396,13 +1436,34 @@ def read_csv_input(filepath: str) -> list[WorkshopSchedule]:
                             instances = int(instances_str)
                         except ValueError:
                             logger.warning(f"Row {row_num}: Invalid instances value '{instances_str}', treating as unspecified")
-                    # Parse optional Concurrency (WorkshopProvision concurrency)
+                    # Parse optional Provision Concurrency (WorkshopProvision concurrency)
                     concurrency: int | None = None
                     if concurrency_str:
                         try:
                             concurrency = int(concurrency_str)
                         except ValueError:
                             logger.warning(f"Row {row_num}: Invalid concurrency value '{concurrency_str}', treating as unspecified")
+                    # Parse optional Provision Start Interval (WorkshopProvision startDelay seconds)
+                    provision_start_interval: int | None = None
+                    if start_interval_str:
+                        try:
+                            provision_start_interval = int(start_interval_str)
+                        except ValueError:
+                            logger.warning(f"Row {row_num}: Invalid provision start interval value '{start_interval_str}', treating as unspecified")
+                        else:
+                            if provision_start_interval < 1:
+                                logger.warning(
+                                    f"Row {row_num}: Provision start interval must be >= 1; "
+                                    f"ignoring '{start_interval_str}'"
+                                )
+                                provision_start_interval = None
+                    # Parse optional per-asset knob maps (multi-asset rows only)
+                    asset_concurrencies = _parse_asset_value_map(
+                        asset_concurrency_str, label=f"Row {row_num} Asset_Provision_Concurrency"
+                    )
+                    asset_start_intervals = _parse_asset_value_map(
+                        asset_interval_str, label=f"Row {row_num} Asset_Provision_Start_Interval"
+                    )
                     # Parse optional Count (deployment count, distinct from instances)
                     count: int | None = None
                     if count_str:
@@ -1446,6 +1507,9 @@ def read_csv_input(filepath: str) -> list[WorkshopSchedule]:
                         multi_workshop_name=multi_workshop_name,
                         instances=instances,
                         concurrency=concurrency,
+                        provision_start_interval=provision_start_interval,
+                        asset_concurrencies=asset_concurrencies,
+                        asset_start_intervals=asset_start_intervals,
                         salesforce_ids=salesforce_ids,
                         salesforce_type=salesforce_type,
                         aws_regions=aws_regions,
@@ -2074,10 +2138,19 @@ def build_workshop_provision_dict(
     extra_parameters: dict | None,
     *,
     fetch_catalog_defaults: bool,
+    start_delay: int | None = None,
 ) -> dict:
-    """Build the WorkshopProvision object (shared by create + dry-run YAML export)."""
+    """Build the WorkshopProvision object (shared by create + dry-run YAML export).
+
+    ``start_delay`` is the WorkshopProvision ``spec.startDelay`` ("Provision Start
+    Interval", in seconds) — how long Babylon waits between starting provisions.
+    ``None`` or ``< 1`` keeps Flow's historical 30s pacing.
+    """
     count_val = count if count is not None and count > 0 else 1
     concurrency_val = concurrency if concurrency is not None else 1
+    start_delay_val = (
+        start_delay if start_delay is not None and start_delay > 0 else DEFAULT_PROVISION_START_INTERVAL
+    )
     ci = resourceclaim_payload["spec"]["provider"]["name"]
     param_values = resourceclaim_payload["spec"]["provider"].get("parameterValues", {})
     catalog_namespace = resourceclaim_payload["spec"]["provider"].get("namespace", "babylon-catalog-prod")
@@ -2132,7 +2205,7 @@ def build_workshop_provision_dict(
             },
             "autoDetach": resourceclaim_payload["spec"].get("autoDetach", {}),
             "parameters": merged_parameters,
-            "startDelay": 30,
+            "startDelay": start_delay_val,
         },
     }
 
@@ -2540,6 +2613,7 @@ def create_workshop_provision(
     count: int | None = None,
     provision_name_suffix: str | None = None,
     extra_parameters: dict | None = None,
+    start_delay: int | None = None,
 ) -> str | None:
     """
     Create WorkshopProvision to enable workshop UI.
@@ -2550,8 +2624,9 @@ def create_workshop_provision(
         resourceclaim_payload: Original ResourceClaim payload
         config: RHDPConfig object
         enable_workshop_ui: Whether to enable the workshop user interface
-        concurrency: WorkshopProvision concurrency (default 1)
+        concurrency: WorkshopProvision concurrency (Provision Concurrency; default 1)
         count: Workshop Instance Count (from Instances column; default 1)
+        start_delay: WorkshopProvision startDelay seconds (Provision Start Interval; default 30)
         provision_name_suffix: Optional suffix for the WorkshopProvision name
         extra_parameters: Optional extra parameters to merge into spec.parameters
 
@@ -2564,7 +2639,8 @@ def create_workshop_provision(
     if config.dry_run:
         logger.info(
             f"[DRY-RUN] Would create WorkshopProvision: {workshop_name} "
-            f"(count={count_val}, concurrency={concurrency_val})"
+            f"(count={count_val}, concurrency={concurrency_val}, "
+            f"start_delay={start_delay if start_delay is not None and start_delay > 0 else DEFAULT_PROVISION_START_INTERVAL})"
         )
         if config.dry_run_export_yaml_dir:
             wp = build_workshop_provision_dict(
@@ -2576,6 +2652,7 @@ def create_workshop_provision(
                 count,
                 extra_parameters,
                 fetch_catalog_defaults=True,
+                start_delay=start_delay,
             )
             stem = f"workshopprovision-{ci}-{workshop_name}"
             if extra_parameters and extra_parameters.get("aws_region"):
@@ -2592,6 +2669,7 @@ def create_workshop_provision(
             count,
             extra_parameters,
             fetch_catalog_defaults=True,
+            start_delay=start_delay,
         )
 
         # Create WorkshopProvision
@@ -3727,6 +3805,183 @@ def _delete_workshop_resource(workshop_name: str, namespace: str, config: RHDPCo
         return False
 
 
+def _parse_asset_value_map(raw: str, *, label: str = "asset map") -> dict[str, int]:
+    """Parse ``"ci=4,ci2=10"`` into ``{"ci": 4, "ci2": 10}``.
+
+    Used by the multi-asset CSV columns ``Asset_Provision_Concurrency`` and
+    ``Asset_Provision_Start_Interval``. Malformed or non-positive entries are
+    skipped with a warning; an empty value yields an empty dict.
+    """
+    result: dict[str, int] = {}
+    for entry in (raw or "").split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        key, _, value = entry.partition("=")
+        key = key.strip()
+        value = value.strip()
+        if not key or not value:
+            logger.warning("%s: ignoring malformed entry '%s' (expected ci=value)", label, entry)
+            continue
+        try:
+            number = int(value)
+        except ValueError:
+            logger.warning("%s: ignoring non-integer value in '%s'", label, entry)
+            continue
+        if number < 1:
+            logger.warning("%s: ignoring non-positive value in '%s'", label, entry)
+            continue
+        result[key] = number
+    return result
+
+
+def _multiworkshop_asset_provisions(mw_name: str, namespace: str, config: RHDPConfig) -> dict[str, str]:
+    """Return ``{asset_key: WorkshopProvision name}`` for a MultiWorkshop's children.
+
+    Babylon labels every controller-created child provision with
+    ``babylon.gpte.redhat.com/multiworkshop=<name>`` and
+    ``babylon.gpte.redhat.com/asset-key=<ci>``.
+    """
+    try:
+        result = subprocess.run(
+            [
+                config.oc_command,
+                "get",
+                "workshopprovision",
+                "-n",
+                namespace,
+                "-l",
+                f"babylon.gpte.redhat.com/multiworkshop={mw_name}",
+                "-o",
+                "json",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=_oc_env(config),
+        )
+        if result.returncode != 0 or not result.stdout.strip():
+            return {}
+        data = json.loads(result.stdout)
+        provisions: dict[str, str] = {}
+        for item in data.get("items") or []:
+            metadata = (item or {}).get("metadata") or {}
+            asset_key = (metadata.get("labels") or {}).get("babylon.gpte.redhat.com/asset-key")
+            name = metadata.get("name")
+            if asset_key and name:
+                provisions[asset_key] = name
+        return provisions
+    except Exception as e:
+        logger.debug(f"Could not list WorkshopProvisions for MultiWorkshop {mw_name}: {e}")
+        return {}
+
+
+def _apply_multiworkshop_asset_provision_knobs(
+    mw_name: str,
+    namespace: str,
+    *,
+    asset_concurrencies: dict[str, int] | None,
+    asset_start_intervals: dict[str, int] | None,
+    config: RHDPConfig,
+    max_wait: int | None = None,
+) -> None:
+    """Merge-patch per-asset Provision Concurrency / Start Interval onto children.
+
+    Babylon's ``MultiWorkshop`` CRD exposes no per-asset provision knobs, and its
+    controller hardcodes ``concurrency: 10`` / ``startDelay: 10`` when it creates
+    the child WorkshopProvisions. Patching the created provisions' spec is the
+    only way to honour per-lab values without a Babylon change.
+
+    Waits up to ``max_wait`` seconds (default ``_MULTI_ASSET_KNOB_PATCH_WAIT_SECONDS``)
+    for the controller to create the provisions, then applies one merge patch per
+    asset. Failures are logged, never raised — a knob mismatch must not fail a
+    deploy that is otherwise progressing.
+    """
+    concurrencies = {k: v for k, v in (asset_concurrencies or {}).items() if v and v > 0}
+    intervals = {k: v for k, v in (asset_start_intervals or {}).items() if v and v > 0}
+    wanted = set(concurrencies) | set(intervals)
+    if not wanted:
+        return
+
+    if config.dry_run:
+        logger.info(
+            "[DRY-RUN] Would patch MultiWorkshop %s child provisions: concurrency=%s startDelay=%s",
+            mw_name,
+            concurrencies,
+            intervals,
+        )
+        return
+
+    if max_wait is not None:
+        wait_seconds = int(max_wait)
+    else:
+        wait_seconds = int(getattr(config, "multi_asset_knob_wait", _MULTI_ASSET_KNOB_PATCH_WAIT_SECONDS))
+    deadline = time.time() + wait_seconds
+    done: set[str] = set()
+    while True:
+        provisions = _multiworkshop_asset_provisions(mw_name, namespace, config)
+        for asset_key in sorted(wanted - done):
+            wp_name = provisions.get(asset_key)
+            if not wp_name:
+                continue
+            spec_patch: dict = {}
+            if asset_key in concurrencies:
+                spec_patch["concurrency"] = concurrencies[asset_key]
+            if asset_key in intervals:
+                spec_patch["startDelay"] = intervals[asset_key]
+            try:
+                result = subprocess.run(
+                    [
+                        config.oc_command,
+                        "patch",
+                        "workshopprovision",
+                        wp_name,
+                        "-n",
+                        namespace,
+                        "--type",
+                        "merge",
+                        "-p",
+                        json.dumps({"spec": spec_patch}),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=config.timeout,
+                    env=_oc_env(config),
+                )
+            except Exception as e:
+                logger.warning(
+                    "Could not patch WorkshopProvision %s for asset %s: %s", wp_name, asset_key, e
+                )
+                done.add(asset_key)
+                continue
+            if result.returncode == 0:
+                logger.info(
+                    "Applied per-asset provision knobs to %s (asset %s): %s", wp_name, asset_key, spec_patch
+                )
+            else:
+                logger.warning(
+                    "Patch failed for WorkshopProvision %s (asset %s): %s",
+                    wp_name,
+                    asset_key,
+                    (result.stderr or "").strip(),
+                )
+            done.add(asset_key)
+
+        if done >= wanted or time.time() >= deadline:
+            break
+        time.sleep(min(5, max(0.0, deadline - time.time())))
+
+    missing = sorted(wanted - done)
+    if missing:
+        logger.warning(
+            "MultiWorkshop %s: no child WorkshopProvision found for asset(s) %s within %ss — "
+            "per-lab provision knobs not applied to them",
+            mw_name,
+            missing,
+            wait_seconds,
+        )
+
+
 def _multiworkshop_asset_names(mw_name: str, namespace: str, config: RHDPConfig) -> set[str]:
     """Return Workshop names currently listed on MultiWorkshop.spec.assets."""
     try:
@@ -3959,6 +4214,9 @@ def cleanup_multi_asset_shell_workshops(
 
 # (attempts, sleep_seconds) — patched to (1, 0) in unit tests
 _MULTI_ASSET_SHELL_CLEANUP_POLLS = (6, 5)
+# How long to wait for the Babylon MultiWorkshop controller to create child
+# WorkshopProvisions before giving up on patching per-asset provision knobs.
+_MULTI_ASSET_KNOB_PATCH_WAIT_SECONDS = 180
 
 
 def create_multi_workshop_from_group(
@@ -3988,6 +4246,7 @@ def create_multi_workshop_from_group(
     asset_passwords: dict[str, str] = {}
     asset_num_users: dict[str, int] = {}
     asset_concurrencies: dict[str, int] = {}
+    asset_start_intervals: dict[str, int] = {}
     for s in group_schedules:
         if s.password:
             asset_passwords[s.ci] = s.password
@@ -3995,6 +4254,11 @@ def create_multi_workshop_from_group(
             asset_num_users[s.ci] = s.users
         if s.concurrency is not None:
             asset_concurrencies[s.ci] = s.concurrency
+        if s.provision_start_interval is not None:
+            asset_start_intervals[s.ci] = s.provision_start_interval
+    # A single-row multi-asset CSV declares per-asset values directly on the row.
+    asset_concurrencies.update(first.asset_concurrencies or {})
+    asset_start_intervals.update(first.asset_start_intervals or {})
 
     # Build a synthetic schedule that create_multi_workshop expects
     synth = WorkshopSchedule(
@@ -4018,6 +4282,7 @@ def create_multi_workshop_from_group(
         multi_workshop_name=first.multi_workshop_name,
         instances=first.instances,
         concurrency=first.concurrency,
+        provision_start_interval=first.provision_start_interval,
         salesforce_ids=first.salesforce_ids,
     )
 
@@ -4026,6 +4291,7 @@ def create_multi_workshop_from_group(
         asset_passwords=asset_passwords or None,
         asset_num_users=asset_num_users or None,
         asset_concurrencies=asset_concurrencies or None,
+        asset_start_intervals=asset_start_intervals or None,
     )
 
 
@@ -4069,7 +4335,8 @@ def create_multi_workshop(
     config: RHDPConfig,
     asset_passwords: dict[str, str] | None = None,
     asset_num_users: dict[str, int] | None = None,
-    asset_concurrencies: dict[str, int] | None = None
+    asset_concurrencies: dict[str, int] | None = None,
+    asset_start_intervals: dict[str, int] | None = None,
 ) -> str | None:
     """
     Create a MultiWorkshop resource with multiple asset workshops.
@@ -4099,6 +4366,10 @@ def create_multi_workshop(
         logger.info(f"  Multi-workshop name: {schedule.multi_workshop_name or '(generated)'}")
         logger.info(f"  Instances (numberSeats): {schedule.instances if (schedule.instances is not None and schedule.instances > 0) else schedule.users if _should_include_users(schedule) else 'not set'}")
         logger.info(f"  Concurrency: {schedule.concurrency if schedule.concurrency is not None else 1}")
+        logger.info(
+            "  Provision Start Interval: "
+            f"{schedule.provision_start_interval if schedule.provision_start_interval is not None else DEFAULT_PROVISION_START_INTERVAL}"
+        )
         for asset_ci in asset_ci_list:
             has_num = (asset_num_users and asset_ci in asset_num_users) or (_should_include_users(schedule) and schedule.users is not None)
             val = (asset_num_users or {}).get(asset_ci) if asset_num_users else (schedule.users if _should_include_users(schedule) else None)
@@ -4380,6 +4651,17 @@ def create_multi_workshop(
                     config,
                 )
 
+                # Babylon's MultiWorkshop controller creates the child provisions
+                # with hardcoded concurrency=10/startDelay=10 and the CRD has no
+                # per-asset knobs — patch them so per-lab values win.
+                _apply_multiworkshop_asset_provision_knobs(
+                    multi_workshop_name,
+                    schedule.namespace,
+                    asset_concurrencies=asset_concurrencies,
+                    asset_start_intervals=asset_start_intervals,
+                    config=config,
+                )
+
                 # Controller rewrites assets to owned Workshops; wait briefly then drop
                 # Flow shells that are no longer referenced (never touch adopted ones).
                 poll_attempts, poll_sleep = _MULTI_ASSET_SHELL_CLEANUP_POLLS
@@ -4462,6 +4744,7 @@ def create_multi_region_workshop(
             count=region_count,
             provision_name_suffix=f"-{region}",
             extra_parameters={"aws_region": region},
+            start_delay=schedule.provision_start_interval,
         )
 
     return workshop_name
@@ -7129,7 +7412,16 @@ def process_schedule(
                 logger.info(f"✅ Successfully created Workshop: {workshop_name} with UI enabled")
                 # Create WorkshopProvision to manage the Workshop
                 logger.info("Creating WorkshopProvision to manage Workshop...")
-                create_workshop_provision(workshop_name, schedule.namespace, payload, config, enable_workshop_ui=False, concurrency=schedule.concurrency, count=schedule.instances)
+                create_workshop_provision(
+                    workshop_name,
+                    schedule.namespace,
+                    payload,
+                    config,
+                    enable_workshop_ui=False,
+                    concurrency=schedule.concurrency,
+                    count=schedule.instances,
+                    start_delay=schedule.provision_start_interval,
+                )
                 # Use workshop name as guid for results
                 guid = workshop_name
                 namespace = schedule.namespace

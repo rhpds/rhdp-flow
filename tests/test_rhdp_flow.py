@@ -137,6 +137,8 @@ def make_config(dry_run=False, kubeconfig_path=None):
     config.dry_run = dry_run
     config.kubeconfig_path = kubeconfig_path
     config.timeout = 10
+    # Never block tests waiting for MultiWorkshop-created child provisions.
+    config.multi_asset_knob_wait = 0
     return config
 
 

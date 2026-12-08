@@ -35,7 +35,7 @@ class RHDPWizard:
         "Password", "Activity", "Purpose", "Workshop Name",
         "Provisioning Date (UTC)", "Auto-stop (UTC)", "Auto-destroy (UTC)",
         "Multi_Asset", "Asset_CIs", "Multi_Workshop_Name",
-        "Concurrency", "Count", "AWS_Region", "White_Glove"
+        "Provision_Concurrency", "Provision_Start_Interval", "Count", "AWS_Region", "White_Glove"
     ]
 
     def __init__(self, config=None):
@@ -136,7 +136,8 @@ class RHDPWizard:
             "Multi_Asset": multi_asset,
             "Asset_CIs": asset_cis,
             "Multi_Workshop_Name": multi_workshop_name,
-            "Concurrency": concurrency,
+            "Provision_Concurrency": concurrency,
+            "Provision_Start_Interval": "",
             "Count": count,
             "AWS_Region": aws_region,
             "White_Glove": white_glove,

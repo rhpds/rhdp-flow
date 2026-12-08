@@ -17,7 +17,10 @@ export const SCHEDULE_CSV_HEADERS = [
   'Multi_Asset',
   'Asset_CIs',
   'Multi_Workshop_Name',
-  'Concurrency',
+  'Provision_Concurrency',
+  'Provision_Start_Interval',
+  'Asset_Provision_Concurrency',
+  'Asset_Provision_Start_Interval',
   'Instances',
   'Salesforce IDs',
   'Salesforce_Type',
@@ -46,6 +49,15 @@ function optNum(n: number | null | undefined): string {
   return String(n);
 }
 
+/** Render a per-asset knob map as the CSV form `ci=value,ci2=value`. */
+function assetMapCell(m: Record<string, number> | null | undefined): string {
+  if (!m) return '';
+  return Object.entries(m)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([k, v]) => `${k}=${v}`)
+    .join(',');
+}
+
 /** Build UTF-8 CSV text (with BOM for Excel) for re-upload compatible download. */
 export function workshopSchedulesToCsv(rows: WorkshopSchedule[]): string {
   const lines: string[] = [SCHEDULE_CSV_HEADERS.join(',')];
@@ -68,6 +80,9 @@ export function workshopSchedulesToCsv(rows: WorkshopSchedule[]): string {
         escCell(s.asset_cis),
         escCell(s.multi_workshop_name),
         optNum(s.concurrency),
+        optNum(s.provision_start_interval),
+        assetMapCell(s.asset_concurrencies),
+        assetMapCell(s.asset_start_intervals),
         optNum(s.instances),
         escCell(s.salesforce_ids),
         escCell(s.salesforce_type || 'opportunity'),

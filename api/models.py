@@ -35,6 +35,7 @@ class WorkshopScheduleResponse(BaseModel):
     users: int | None = None
     instances: int | None = None
     concurrency: int | None = None
+    provision_start_interval: int | None = None
     salesforce_ids: str = ""
     salesforce_type: str = "opportunity"
     aws_regions: str = ""

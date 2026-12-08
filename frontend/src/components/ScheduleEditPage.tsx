@@ -847,9 +847,13 @@ export function ScheduleEditPage({ showToast }: Props) {
                   <TextInput id="count" type="number" value={s.count == null ? '' : String(s.count)} onChange={(_e, v) => patch(selectedIdx, { count: parseOptInt(v) })} placeholder="Empty = 1 deployment" />
                   <FormHelperText><HelperText><HelperTextItem variant="indeterminate">Creates N independent deployments of this row</HelperTextItem></HelperText></FormHelperText>
                 </FormGroup>
-                <FormGroup label="Concurrency" fieldId="concurrency">
+                <FormGroup label="Provision Concurrency" fieldId="concurrency">
                   <TextInput id="concurrency" type="number" value={s.concurrency == null ? '' : String(s.concurrency)} onChange={(_e, v) => patch(selectedIdx, { concurrency: parseOptInt(v) })} placeholder="Default: 1" />
-                  <FormHelperText><HelperText><HelperTextItem variant="indeterminate">How many provisions can run in parallel</HelperTextItem></HelperText></FormHelperText>
+                  <FormHelperText><HelperText><HelperTextItem variant="indeterminate">WorkshopProvision spec.concurrency — how many provisions can run in parallel</HelperTextItem></HelperText></FormHelperText>
+                </FormGroup>
+                <FormGroup label="Provision Start Interval (seconds)" fieldId="provision-start-interval">
+                  <TextInput id="provision-start-interval" type="number" value={s.provision_start_interval == null ? '' : String(s.provision_start_interval)} onChange={(_e, v) => patch(selectedIdx, { provision_start_interval: parseOptInt(v) })} placeholder="Default: 30" />
+                  <FormHelperText><HelperText><HelperTextItem variant="indeterminate">WorkshopProvision spec.startDelay — seconds between starting provisions (Babylon default 10)</HelperTextItem></HelperText></FormHelperText>
                 </FormGroup>
                 <FormGroup label="Activity" fieldId="activity">
                   <TextInput id="activity" value={s.activity} onChange={(_e, v) => patch(selectedIdx, { activity: v })} placeholder="Admin" />

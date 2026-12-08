@@ -31,6 +31,11 @@ export interface WorkshopSchedule {
   asset_cis: string;
   multi_workshop_name: string;
   concurrency: number | null;
+  provision_start_interval: number | null;
+  /** Per-asset Provision Concurrency for multi-asset rows (asset CI → value). */
+  asset_concurrencies: Record<string, number>;
+  /** Per-asset Provision Start Interval for multi-asset rows (asset CI → seconds). */
+  asset_start_intervals: Record<string, number>;
   instances: number | null;
   salesforce_ids: string;
   salesforce_type: string;

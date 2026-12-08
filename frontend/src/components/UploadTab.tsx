@@ -1627,9 +1627,16 @@ export const UploadTab: React.FC<Props> = ({
       showToast('No schedules to export', 'danger');
       return;
     }
+    const assetMapCell = (m: Record<string, number> | null | undefined) =>
+      m
+        ? Object.entries(m)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => `${k}=${v}`)
+            .join(',')
+        : '';
     const headers = [
       'workshop_name', 'ci', 'ci_name', 'namespace', 'catalog_namespace', 'users', 'instances',
-      'concurrency', 'password', 'activity', 'purpose', 'provisioning_date', 'auto_stop', 'auto_destroy',
+      'concurrency', 'provision_start_interval', 'asset_concurrencies', 'asset_start_intervals', 'password', 'activity', 'purpose', 'provisioning_date', 'auto_stop', 'auto_destroy',
       'enable_workshop_interface', 'is_multi_asset', 'multi_workshop_name', 'asset_cis',
       'salesforce_ids', 'salesforce_type', 'aws_regions', 'white_glove', 'redirect',
       'showroom_repo', 'showroom_ref', 'item_type', 'cluster_link', 'cluster_ci_override',
@@ -1637,7 +1644,7 @@ export const UploadTab: React.FC<Props> = ({
     ];
     const rows = schedules.map((s) => [
       s.workshop_name, s.ci, s.ci_name, s.namespace, s.catalog_namespace, s.users, s.instances,
-      s.concurrency, s.password, s.activity, s.purpose, s.provisioning_date, s.auto_stop, s.auto_destroy,
+      s.concurrency, s.provision_start_interval, assetMapCell(s.asset_concurrencies), assetMapCell(s.asset_start_intervals), s.password, s.activity, s.purpose, s.provisioning_date, s.auto_stop, s.auto_destroy,
       s.enable_workshop_interface, s.is_multi_asset, s.multi_workshop_name, s.asset_cis,
       s.salesforce_ids, s.salesforce_type, s.aws_regions, s.white_glove, s.redirect,
       s.showroom_repo, s.showroom_ref, s.item_type ?? '', s.cluster_link ?? '', s.cluster_ci_override ?? '',
@@ -3358,7 +3365,8 @@ export const UploadTab: React.FC<Props> = ({
                               <div><strong>Activity:</strong> {s.activity || '-'}</div>
                               <div><strong>Purpose:</strong> {s.purpose || '-'}</div>
                               <div><strong>Salesforce IDs:</strong> {s.salesforce_ids || '-'}</div>
-                              <div><strong>Concurrency:</strong> {s.concurrency ?? '-'}</div>
+                              <div><strong>Provision Concurrency:</strong> {s.concurrency ?? '-'}</div>
+                              <div><strong>Provision Start Interval:</strong> {s.provision_start_interval ?? '-'}</div>
                               <div><strong>Multi-Asset:</strong> {s.is_multi_asset ? 'Yes' : 'No'}</div>
                               {s.is_multi_asset && (
                                 <>

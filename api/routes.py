@@ -298,7 +298,10 @@ def _write_qa_csv_for_namespace(
         "Multi_Asset",
         "Asset_CIs",
         "Multi_Workshop_Name",
-        "Concurrency",
+        "Provision_Concurrency",
+        "Provision_Start_Interval",
+        "Asset_Provision_Concurrency",
+        "Asset_Provision_Start_Interval",
         "Instances",
         "Salesforce IDs",
         "Salesforce_Type",
@@ -340,7 +343,12 @@ def _write_qa_csv_for_namespace(
                 "Multi_Asset": s.is_multi_asset,
                 "Asset_CIs": s.asset_cis,
                 "Multi_Workshop_Name": s.multi_workshop_name,
-                "Concurrency": "" if s.concurrency is None else s.concurrency,
+                "Provision_Concurrency": "" if s.concurrency is None else s.concurrency,
+                "Provision_Start_Interval": (
+                    "" if getattr(s, "provision_start_interval", None) is None else s.provision_start_interval
+                ),
+                "Asset_Provision_Concurrency": _asset_map_cell(getattr(s, "asset_concurrencies", None)),
+                "Asset_Provision_Start_Interval": _asset_map_cell(getattr(s, "asset_start_intervals", None)),
                 "Instances": "" if s.instances is None else s.instances,
                 "Salesforce IDs": s.salesforce_ids,
                 "Salesforce_Type": s.salesforce_type,
@@ -600,6 +608,11 @@ def _tenant_validation(schedules, config, fail_closed=False):
     return validation
 
 
+def _asset_map_cell(mapping) -> str:
+    """Render a per-asset knob map as the CSV form ``ci=value,ci2=value``."""
+    return ",".join(f"{k}={v}" for k, v in sorted((mapping or {}).items()))
+
+
 def _schedule_to_response(s: WorkshopSchedule) -> WorkshopScheduleResponse:
     return WorkshopScheduleResponse(
         ci_name=s.ci_name, ci=s.ci, namespace=s.namespace, users=s.users,
@@ -612,7 +625,11 @@ def _schedule_to_response(s: WorkshopSchedule) -> WorkshopScheduleResponse:
         event_id=getattr(s, "event_id", "") or "",
         is_multi_asset=s.is_multi_asset, asset_cis=s.asset_cis,
         multi_workshop_name=s.multi_workshop_name,
-        concurrency=s.concurrency, instances=s.instances,
+        concurrency=s.concurrency,
+        provision_start_interval=getattr(s, "provision_start_interval", None),
+        asset_concurrencies=getattr(s, "asset_concurrencies", {}) or {},
+        asset_start_intervals=getattr(s, "asset_start_intervals", {}) or {},
+        instances=s.instances,
         salesforce_ids=s.salesforce_ids,
         salesforce_type=s.salesforce_type,
         aws_regions=s.aws_regions,
@@ -2240,7 +2257,7 @@ async def diff_schedules(file: UploadFile = File(...), _key=Depends(verify_api_k
         else:
             os_item = old_map[key]
             diffs = []
-            for field in ("users", "provisioning_date", "auto_stop", "auto_destroy", "password", "workshop_name", "instances", "concurrency", "count", "redirect", "white_glove", "salesforce_ids", "aws_regions"):
+            for field in ("users", "provisioning_date", "auto_stop", "auto_destroy", "password", "workshop_name", "instances", "concurrency", "provision_start_interval", "count", "redirect", "white_glove", "salesforce_ids", "aws_regions"):
                 old_val = getattr(os_item, field)
                 new_val = getattr(ns, field)
                 if old_val != new_val:
@@ -4200,7 +4217,10 @@ def download_template():
         "Multi_Asset",
         "Asset_CIs",
         "Multi_Workshop_Name",
-        "Concurrency",
+        "Provision_Concurrency",
+        "Provision_Start_Interval",
+        "Asset_Provision_Concurrency",
+        "Asset_Provision_Start_Interval",
         "Instances",
         "Salesforce IDs",
         "Salesforce_Type",
@@ -4234,7 +4254,10 @@ def download_template():
         "Multi_Asset": "",
         "Asset_CIs": "",
         "Multi_Workshop_Name": "",
-        "Concurrency": "",
+        "Provision_Concurrency": "",
+        "Provision_Start_Interval": "",
+        "Asset_Provision_Concurrency": "",
+        "Asset_Provision_Start_Interval": "",
         "Instances": "",
         "Salesforce IDs": "",
         "Salesforce_Type": "",
