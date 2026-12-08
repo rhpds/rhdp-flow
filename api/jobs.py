@@ -15,7 +15,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Any
 
@@ -83,7 +83,7 @@ def _persist(job: Job) -> None:
         row.results_json = json.dumps(job.results) if job.results is not None else None
         row.log_path = job.log_path
         row.cancel_requested = 1 if job._cancel_requested else 0
-        row.updated_at = datetime.now(timezone.utc)
+        row.updated_at = datetime.now(UTC)
 
 
 def _row_to_job(row: JobRow) -> Job:
@@ -127,7 +127,7 @@ def interrupt_nonterminal_jobs() -> int:
         for row in rows:
             row.status = Status.interrupted.value
             row.message = (row.message or "") + " (interrupted by process restart)"
-            row.updated_at = datetime.now(timezone.utc)
+            row.updated_at = datetime.now(UTC)
             count += 1
     with _jobs_lock:
         _jobs.clear()

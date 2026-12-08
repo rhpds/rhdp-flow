@@ -20,9 +20,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import Response, StreamingResponse
 from sse_starlette.sse import EventSourceResponse
 
-from api.auth import verify_api_key
 from api import workspace_store as wstore
-from api.workspace_store import require_workspace, ws, current_workspace_id, DEFAULT_WORKSPACE
+from api.auth import verify_api_key
+from api.workspace_store import current_workspace_id, ws
 
 # Ensure parent directory is on sys.path so we can import rhdp_flow
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -96,8 +96,8 @@ from api.services.qa_scope import (
     build_qa_coverage,
     build_qa_scopes,
     filter_schedules_by_scope,
-    merge_qa_coverage,
     is_selfpaced_event_namespace,
+    merge_qa_coverage,
     parse_event_namespace_local_slot,
 )
 from lib.deploy_pace import deploy_concurrency, deploy_pace_seconds
@@ -155,7 +155,7 @@ router = APIRouter()
 # Module aliases keep call sites readable: assign via ws.* which persists to
 # DB for the ContextVar workspace (header X-RHDP-Workspace).
 # ---------------------------------------------------------------------------
-from lib import flow_state as _flow_state  # noqa: F401 — kept for optional PVC migration
+from lib import flow_state as _flow_state
 
 MAX_SESSIONS = 50  # archives per workspace (enforced in workspace_store)
 MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024  # 10 MB

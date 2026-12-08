@@ -56,7 +56,7 @@ _shutting_down = False
 async def lifespan(app: FastAPI):
     # Startup — durable workspace DB + interrupt leftover jobs + dependency runtime
     from api.db import init_db
-    from api.dependency_runtime import start, shutdown
+    from api.dependency_runtime import shutdown, start
     from api.jobs import interrupt_nonterminal_jobs
 
     init_db()

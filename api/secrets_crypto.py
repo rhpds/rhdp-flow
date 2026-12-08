@@ -33,7 +33,7 @@ def _fernet():
         from cryptography.fernet import Fernet
 
         return Fernet(raw.encode() if isinstance(raw, str) else raw)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("Fernet init failed: %s", exc)
         return None
 
@@ -47,7 +47,7 @@ def encrypt_str(value: str) -> str:
         return ""
     if not value:
         return ""
-    if value.startswith(_ENC_PREFIX) or value.startswith(_PLAIN_PREFIX):
+    if value.startswith((_ENC_PREFIX, _PLAIN_PREFIX)):
         return value
     f = _fernet()
     if f is None:

@@ -14,8 +14,9 @@ import logging
 import os
 import subprocess
 import tempfile
+from collections.abc import Callable
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any
 
 from api.services import labagator_client
 from api.services.qa_scope import (
@@ -309,7 +310,7 @@ def ensure_label_scoped_schedules(
     if get_config is not None:
         try:
             config = get_config()
-        except Exception as exc:  # noqa: BLE001 — discovery is best-effort
+        except Exception as exc:
             logger.info("QA workshop discovery: config unavailable: %s", exc)
             config = None
         if config is not None:

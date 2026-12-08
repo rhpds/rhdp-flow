@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
+from api import routes
 from api.server import app
-import api.routes as routes
 from rhdp_flow import WorkshopSchedule
 
 
@@ -85,19 +85,18 @@ def test_ensure_namespaces_creates_missing_via_projectrequest(client):
             )
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("api.routes.subprocess.run", side_effect=fake_run):
-        with patch("api.routes._get_config") as mock_cfg:
-            from rhdp_flow import RHDPConfig
+    with patch("api.routes.subprocess.run", side_effect=fake_run), patch("api.routes._get_config") as mock_cfg:
+        from rhdp_flow import RHDPConfig
 
-            cfg = RHDPConfig()
-            cfg.oc_command = "oc"
-            cfg.kubeconfig_path = None
-            cfg.default_requester_email = "ops@redhat.com"
-            mock_cfg.return_value = cfg
-            resp = client.post(
-                "/api/schedules/ensure-namespaces",
-                headers={"X-RHDP-Workspace": "default"},
-            )
+        cfg = RHDPConfig()
+        cfg.oc_command = "oc"
+        cfg.kubeconfig_path = None
+        cfg.default_requester_email = "ops@redhat.com"
+        mock_cfg.return_value = cfg
+        resp = client.post(
+            "/api/schedules/ensure-namespaces",
+            headers={"X-RHDP-Workspace": "default"},
+        )
 
     assert resp.status_code == 200, resp.text
     body = resp.json()
@@ -140,17 +139,16 @@ def test_ensure_namespaces_does_not_create_user_namespaces(client):
             return MagicMock(returncode=1, stdout="", stderr="NotFound")
         return MagicMock(returncode=0, stdout="", stderr="")
 
-    with patch("api.routes.subprocess.run", side_effect=fake_run):
-        with patch("api.routes._get_config") as mock_cfg:
-            from rhdp_flow import RHDPConfig
+    with patch("api.routes.subprocess.run", side_effect=fake_run), patch("api.routes._get_config") as mock_cfg:
+        from rhdp_flow import RHDPConfig
 
-            cfg = RHDPConfig()
-            cfg.oc_command = "oc"
-            mock_cfg.return_value = cfg
-            resp = client.post(
-                "/api/schedules/ensure-namespaces",
-                headers={"X-RHDP-Workspace": "default"},
-            )
+        cfg = RHDPConfig()
+        cfg.oc_command = "oc"
+        mock_cfg.return_value = cfg
+        resp = client.post(
+            "/api/schedules/ensure-namespaces",
+            headers={"X-RHDP-Workspace": "default"},
+        )
 
     assert resp.status_code == 200
     body = resp.json()

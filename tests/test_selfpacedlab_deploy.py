@@ -1,6 +1,6 @@
 """Unit tests for SelfPacedLab QA helpers (Flow does not deploy SP)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 from lib.selfpacedlab_deploy import (
@@ -49,21 +49,21 @@ def test_stable_name_includes_event_and_lab():
 
 
 def test_desired_pool_scale_up_during_window():
-    now = datetime(2026, 11, 24, 3, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 24, 3, 0, tzinfo=UTC)
     size, action = desired_pool_action(_sched(), now=now)
     assert action == "scale_up"
     assert size == 5
 
 
 def test_desired_pool_flush_after_auto_stop():
-    now = datetime(2026, 11, 24, 9, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 24, 9, 0, tzinfo=UTC)
     size, action = desired_pool_action(_sched(), now=now)
     assert action == "flush"
     assert size == 0
 
 
 def test_desired_pool_defer_before_provision():
-    now = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
     size, action = desired_pool_action(_sched(), now=now)
     assert action == "defer"
     assert size is None

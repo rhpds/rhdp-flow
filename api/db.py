@@ -49,7 +49,7 @@ def get_engine() -> Engine:
     if url.startswith("sqlite"):
 
         @event.listens_for(_engine, "connect")
-        def _sqlite_pragma(dbapi_conn, _connection_record):  # noqa: ANN001
+        def _sqlite_pragma(dbapi_conn, _connection_record):
             cursor = dbapi_conn.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
@@ -107,7 +107,7 @@ def init_db() -> None:
                         "ADD COLUMN IF NOT EXISTS asset_passwords_json TEXT"
                     )
                 )
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
     logger.info("Flow DB initialized (%s)", database_url().split("@")[-1] if "@" in database_url() else database_url())
 
@@ -135,6 +135,6 @@ def healthcheck() -> bool:
         with session_scope() as session:
             session.execute(text("SELECT 1"))
         return True
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.exception("DB healthcheck failed")
         return False

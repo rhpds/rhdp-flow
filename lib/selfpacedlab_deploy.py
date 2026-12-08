@@ -11,8 +11,7 @@ import logging
 import os
 import re
 import subprocess
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
@@ -55,14 +54,14 @@ def _parse_dt(value: str | None):
     return parse_date_time(value, assume_utc=True)
 
 
-def desired_pool_action(schedule, *, now: datetime | None = None) -> tuple[Optional[int], str]:
+def desired_pool_action(schedule, *, now: datetime | None = None) -> tuple[int | None, str]:
     """Expected pool action from CSV window (for QA expectations only).
 
     - scale_up → Instances expected as poolSize
     - flush → poolSize 0 after Auto-stop
     - defer → before provisioning; do not assert poolSize
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     n = getattr(schedule, "instances", None)
     if n is None or int(n) < 0:
         n = getattr(schedule, "users", None) or 0

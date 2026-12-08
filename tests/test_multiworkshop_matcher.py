@@ -2,8 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
-
 from rhdp_flow import _match_multiworkshop
 
 

@@ -12,7 +12,7 @@ import re
 import threading
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import Header, HTTPException, Query
@@ -71,7 +71,7 @@ def require_workspace(
 def ensure_workspace(workspace_id: str, owner: str | None = None) -> None:
     with _lock, session_scope() as session:
         row = session.get(Workspace, workspace_id)
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
         if row is None:
             row = Workspace(id=workspace_id, owner=owner, created_at=now, updated_at=now, last_accessed_at=now)
             session.add(row)
@@ -102,7 +102,7 @@ def _de_schedule(d: dict, cls: type) -> Any:
     if data.get("password"):
         try:
             data["password"] = decrypt_str(str(data["password"]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     # Drop unknown keys that WorkshopSchedule doesn't accept
     fields = getattr(cls, "__dataclass_fields__", {})
@@ -122,7 +122,7 @@ def _de_result(d: dict, cls: type) -> Any:
     if data.get("password"):
         try:
             data["password"] = decrypt_str(str(data["password"]))
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     fields = getattr(cls, "__dataclass_fields__", {})
     filtered = {k: v for k, v in data.items() if k in fields}
@@ -188,7 +188,7 @@ def load(workspace_id: str | None = None) -> WorkspaceData:
             for k, v in pw_raw.items():
                 try:
                     asset_passwords[k] = decrypt_str(str(v)) if v else ""
-                except Exception:  # noqa: BLE001
+                except Exception:
                     asset_passwords[k] = str(v)
         qa_list = qa_raw if isinstance(qa_raw, list) else []
         return WorkspaceData(
@@ -228,7 +228,7 @@ def save(data: WorkspaceData, workspace_id: str | None = None) -> None:
         state.csv_text = data.csv_text
         state.deploy_log_path = data.deploy_log_path
         state.qa_log_path = data.qa_log_path
-        state.updated_at = datetime.now(timezone.utc)
+        state.updated_at = datetime.now(UTC)
         ws = session.get(Workspace, wid)
         if ws:
             ws.updated_at = state.updated_at
@@ -367,7 +367,7 @@ def list_workspaces() -> list[dict]:
 
 def purge_stale_workspaces(ttl_days: int = 90) -> int:
     """Delete standalone workspaces not accessed within ttl_days. Never deletes event-*."""
-    cutoff = datetime.now(timezone.utc) - timedelta(days=ttl_days)
+    cutoff = datetime.now(UTC) - timedelta(days=ttl_days)
     deleted = 0
     with session_scope() as session:
         rows = session.query(Workspace).all()
@@ -376,7 +376,7 @@ def purge_stale_workspaces(ttl_days: int = 90) -> int:
                 continue
             if r.id == DEFAULT_WORKSPACE:
                 continue
-            if r.last_accessed_at and r.last_accessed_at.replace(tzinfo=timezone.utc) < cutoff:
+            if r.last_accessed_at and r.last_accessed_at.replace(tzinfo=UTC) < cutoff:
                 session.delete(r)
                 deleted += 1
     return deleted

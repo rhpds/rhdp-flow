@@ -14,9 +14,9 @@ os.environ.pop("RHDP_REQUIRE_SECRET_KEY", None)
 
 from fastapi.testclient import TestClient
 
+from api import jobs
 from api.db import reset_db_for_tests
 from api.server import app
-from api import jobs
 from api.workspace_store import current_workspace_id, load, update
 from rhdp_flow import WorkshopSchedule
 
